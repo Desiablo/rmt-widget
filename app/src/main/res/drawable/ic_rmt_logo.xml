@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="64dp"
+    android:height="64dp"
+    android:viewportWidth="100"
+    android:viewportHeight="100">
+    <!-- Top red pins -->
+    <path android:fillColor="#D91E36" android:pathData="M38,8 H43 V22 H38 Z"/>
+    <path android:fillColor="#D91E36" android:pathData="M51,8 H56 V22 H51 Z"/>
+    <!-- Bottom red pins -->
+    <path android:fillColor="#D91E36" android:pathData="M38,76 H43 V90 H38 Z"/>
+    <path android:fillColor="#D91E36" android:pathData="M51,76 H56 V90 H51 Z"/>
+    <!-- Left red pins -->
+    <path android:fillColor="#D91E36" android:pathData="M8,38 H22 V43 H8 Z"/>
+    <path android:fillColor="#D91E36" android:pathData="M8,51 H22 V56 H8 Z"/>
+    <!-- Corner brackets (light/white for dark card) -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#F8FAFC"
+        android:strokeWidth="5"
+        android:strokeLineCap="square"
+        android:pathData="M19,33 V23 Q19,19 23,19 H33"/>
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#F8FAFC"
+        android:strokeWidth="5"
+        android:strokeLineCap="square"
+        android:pathData="M61,19 H71 Q75,19 75,23 V33"/>
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#F8FAFC"
+        android:strokeWidth="5"
+        android:strokeLineCap="square"
+        android:pathData="M19,63 V73 Q19,77 23,77 H33"/>
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#F8FAFC"
+        android:strokeWidth="5"
+        android:strokeLineCap="square"
+        android:pathData="M61,77 H71 Q75,77 75,73 V63"/>
+    <!-- Inner red core accent -->
+    <path android:fillColor="#D91E36" android:pathData="M30,41 H70 V46 H30 Z"/>
+    <path android:fillColor="#D91E36" android:pathData="M30,50 H62 V55 H30 Z"/>
+    <path android:fillColor="#D91E36" android:pathData="M30,59 H50 V63 H30 Z"/>
+</vector>

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">РМТ Расписание</string>
+    <string name="widget_desc">Виджет пар и замен Радиомеханического техникума</string>
+</resources>
