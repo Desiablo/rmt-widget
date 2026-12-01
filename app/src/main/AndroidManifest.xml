@@ -27,6 +27,8 @@
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
                 <action android:name="ru.rmt.widget.ACTION_REFRESH"/>
+                <action android:name="ru.rmt.widget.ACTION_NEXT_PAGE"/>
+                <action android:name="ru.rmt.widget.ACTION_PREV_PAGE"/>
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"

@@ -25,7 +25,6 @@ class MainActivity : Activity() {
 
         val prefs = getSharedPreferences("rmt_widget_prefs", Context.MODE_PRIVATE)
         val savedGroup = prefs.getString("group", "АТ-26") ?: "АТ-26"
-        val savedUrl = prefs.getString("server_url", "https://rmt-schedule-bot.onrender.com") ?: ""
 
         val root = ScrollView(this).apply {
             setBackgroundColor(Color.parseColor("#0F1118"))
@@ -80,24 +79,6 @@ class MainActivity : Activity() {
             setPadding(24, 24, 24, 24)
         }
 
-        val urlLabel = TextView(this).apply {
-            text = "Адрес сервера бота (Render):"
-            textSize = 14f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#E2E8F0"))
-            setPadding(0, 36, 0, 12)
-        }
-
-        val urlInput = EditText(this).apply {
-            setText(savedUrl)
-            hint = "https://твой-бот.onrender.com"
-            setTextColor(Color.WHITE)
-            setHintTextColor(Color.parseColor("#64748B"))
-            setBackgroundColor(Color.parseColor("#1E293B"))
-            setPadding(28, 28, 28, 28)
-            isSingleLine = true
-        }
-
         val saveBtn = Button(this).apply {
             text = "Сохранить и обновить виджет"
             setTextColor(Color.WHITE)
@@ -133,11 +114,11 @@ class MainActivity : Activity() {
 
         saveBtn.setOnClickListener {
             val selectedGroup = spinner.selectedItem.toString()
-            val enteredUrl = urlInput.text.toString().trim()
-            prefs.edit()
-                .putString("group", selectedGroup)
-                .putString("server_url", enteredUrl)
-                .apply()
+            val editor = prefs.edit().putString("group", selectedGroup)
+            val ids = AppWidgetManager.getInstance(this)
+                .getAppWidgetIds(ComponentName(this, RmtWidgetProvider::class.java))
+            for (id in ids) editor.putInt("page_$id", 0)
+            editor.apply()
             RmtWidgetProvider.refreshAll(this)
             Toast.makeText(this, "Сохранено: $selectedGroup! Виджет обновлён.", Toast.LENGTH_SHORT).show()
         }
@@ -162,8 +143,6 @@ class MainActivity : Activity() {
         container.addView(subtitle)
         container.addView(groupLabel)
         container.addView(spinner)
-        container.addView(urlLabel)
-        container.addView(urlInput)
         container.addView(saveBtn)
         container.addView(pinBtn)
         root.addView(container)
