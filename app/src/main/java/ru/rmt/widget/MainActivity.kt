@@ -1357,23 +1357,39 @@ class MainActivity : AppCompatActivity() {
         val now = Calendar.getInstance()
         val year = now.get(Calendar.YEAR)
         val month = now.get(Calendar.MONTH) // 0-based
+        val day = now.get(Calendar.DAY_OF_MONTH)
+
+        // Зимние каникулы: 31 декабря - 13 января
+        if ((month == Calendar.DECEMBER && day >= 31) || (month == Calendar.JANUARY && day <= 13)) {
+            val endHolidays = Calendar.getInstance().apply {
+                val targetYear = if (month == Calendar.DECEMBER) year + 1 else year
+                set(targetYear, Calendar.JANUARY, 14, 0, 0, 0)
+            }
+            val diffMs = endHolidays.timeInMillis - now.timeInMillis
+            val daysLeft = (diffMs / (1000L * 60 * 60 * 24)).coerceAtLeast(0)
+            return "🎄 Зимние каникулы! До учёбы: $daysLeft дн." to "Отдых с 31 декабря по 13 января • РМТ Ижевск"
+        }
 
         val target = Calendar.getInstance()
         val eventName: String
+        val subText: String
         if (month in Calendar.SEPTEMBER..Calendar.DECEMBER) {
-            target.set(year, Calendar.DECEMBER, 29, 0, 0, 0)
+            target.set(year, Calendar.DECEMBER, 31, 0, 0, 0)
             eventName = "до зимних каникул"
+            subText = "1-й семестр (каникулы с 31 декабря) • РМТ Ижевск"
         } else if (month in Calendar.JANUARY..Calendar.MAY) {
             target.set(year, Calendar.JUNE, 27, 0, 0, 0)
             eventName = "до летних каникул и конца курса"
+            subText = "2-й семестр / учебный график РМТ Ижевск"
         } else {
             target.set(year, Calendar.SEPTEMBER, 1, 0, 0, 0)
             eventName = "до начала нового учебного года"
+            subText = "Летние каникулы • РМТ Ижевск"
         }
 
         val diffMs = target.timeInMillis - now.timeInMillis
         val days = (diffMs / (1000L * 60 * 60 * 24)).coerceAtLeast(0)
-        return "⏳ Осталось $days дн. $eventName" to "1-й семестр / учебный график РМТ Ижевск"
+        return "⏳ Осталось $days дн. $eventName" to subText
     }
 
     private fun getCurrentMinutesOfDay(): Int {
