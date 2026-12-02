@@ -1,7 +1,6 @@
 package ru.rmt.widget
 
 import android.Manifest
-import android.app.Activity
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
@@ -10,7 +9,6 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.text.Editable
@@ -30,8 +28,6 @@ import android.widget.Spinner
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
-import androidx.activity.result.IntentSenderRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -40,17 +36,11 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
-import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
-import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
-import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
-import java.text.SimpleDateFormat
 import java.util.Calendar
-import java.util.Date
-import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -64,25 +54,9 @@ class MainActivity : AppCompatActivity() {
     private var selectedBellDay = 1 // 0 = Пн, 1 = Вт-Пт, 2 = Сб
     private var appDataJson: JSONObject? = null
     private var teacherQuery = ""
-    private var lastScannedPdfUri: Uri? = null
-
     private lateinit var contentContainer: LinearLayout
     private lateinit var navButtons: List<TextView>
     private lateinit var groupChipsRow: LinearLayout
-
-    private val scannerLauncher = registerForActivityResult(
-        ActivityResultContracts.StartIntentSenderForResult()
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            val scanResult = GmsDocumentScanningResult.fromActivityResultIntent(result.data)
-            val pdf = scanResult?.pdf
-            if (pdf != null) {
-                lastScannedPdfUri = pdf.uri
-                Toast.makeText(this, "PDF конспект готов (${pdf.pageCount} стр.)", Toast.LENGTH_LONG).show()
-                if (currentTab == 3) renderCurrentTab()
-            }
-        }
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -826,69 +800,6 @@ class MainActivity : AppCompatActivity() {
 
     // ==================== TAB 3: STUDENT TOOLS ====================
     private fun renderToolsTab() {
-        val group = getActiveGroup()
-
-        // 1. ML Kit Document Scanner (Конспекты в PDF)
-        val scanCard = makeCard("#191524", "#4C1D95").apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(12) }
-        }
-        scanCard.addView(TextView(this).apply {
-            text = "📸 Сканер конспектов и документов в PDF"
-            setTextColor(Color.WHITE)
-            textSize = 15f
-            setTypeface(null, Typeface.BOLD)
-        })
-        scanCard.addView(TextView(this).apply {
-            text = "Автоматически обрезает тетрадь, убирает тени, выравнивает свет и собирает многостраничный PDF."
-            setTextColor(Color.parseColor("#CBD5E1"))
-            textSize = 12f
-            setPadding(0, dp(4), 0, dp(10))
-        })
-
-        val scanBtnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val startScanBtn = TextView(this).apply {
-            text = "📷 Сканировать конспект"
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            textSize = 13f
-            setTypeface(null, Typeface.BOLD)
-            setPadding(dp(14), dp(10), dp(14), dp(10))
-            background = makeRoundRect("#7C3AED", 12)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            setOnClickListener { launchMlKitScanner() }
-        }
-        scanBtnRow.addView(startScanBtn)
-
-        if (lastScannedPdfUri != null) {
-            val sharePdfBtn = TextView(this).apply {
-                text = "📤 Поделиться PDF"
-                gravity = Gravity.CENTER
-                setTextColor(Color.WHITE)
-                textSize = 13f
-                setTypeface(null, Typeface.BOLD)
-                setPadding(dp(12), dp(10), dp(12), dp(10))
-                background = makeRoundRect("#2563EB", 12)
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { marginStart = dp(8) }
-                setOnClickListener {
-                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                        type = "application/pdf"
-                        putExtra(Intent.EXTRA_STREAM, lastScannedPdfUri)
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-                    startActivity(Intent.createChooser(shareIntent, "Отправить конспект PDF"))
-                }
-            }
-            scanBtnRow.addView(sharePdfBtn)
-        }
-        scanCard.addView(scanBtnRow)
-        contentContainer.addView(scanCard)
-
         // 2. Absence Counter (Счётчик пропусков Н-ок)
         val absCard = makeCard().apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -959,75 +870,6 @@ class MainActivity : AppCompatActivity() {
         absRow.addView(btnResetAbs)
         absCard.addView(absRow)
         contentContainer.addView(absCard)
-
-        // 3. Starosta Raportichka Generator (Рапортичка для куратора)
-        val rapCard = makeCard().apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(12) }
-        }
-        rapCard.addView(TextView(this).apply {
-            text = "📋 Генератор рапортички старосты"
-            setTextColor(Color.WHITE)
-            textSize = 15f
-            setTypeface(null, Typeface.BOLD)
-        })
-
-        val etTotal = EditText(this).apply {
-            hint = "Всего по списку (например, 25)"
-            inputType = InputType.TYPE_CLASS_NUMBER
-            setText(prefs.getString("rap_total", "25"))
-            setTextColor(Color.WHITE)
-            setHintTextColor(Color.parseColor("#64748B"))
-            textSize = 13f
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-            background = makeRoundRect("#0F1118", 10, "#2A3042")
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) }
-        }
-        val etAbsent = EditText(this).apply {
-            hint = "Отсутствуют (например: Иванов, Петров — болезнь)"
-            setTextColor(Color.WHITE)
-            setHintTextColor(Color.parseColor("#64748B"))
-            textSize = 13f
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-            background = makeRoundRect("#0F1118", 10, "#2A3042")
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) }
-        }
-        val sendRapBtn = TextView(this).apply {
-            text = "📤 Отправить рапортичку в Telegram / MAX"
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            textSize = 13f
-            setTypeface(null, Typeface.BOLD)
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-            background = makeRoundRect("#D91E36", 12)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) }
-            setOnClickListener {
-                val totStr = etTotal.text.toString().ifBlank { "25" }
-                prefs.edit().putString("rap_total", totStr).apply()
-                val absStr = etAbsent.text.toString().trim()
-                val dateFmt = SimpleDateFormat("dd.MM.yyyy", Locale("ru")).format(Date())
-                val reportText = buildString {
-                    appendLine("📋 Рапортичка группы $group за $dateFmt")
-                    appendLine("По списку: $totStr чел.")
-                    if (absStr.isEmpty()) {
-                        appendLine("Присутствуют: $totStr чел. (все на месте)")
-                    } else {
-                        appendLine("Отсутствуют: $absStr")
-                    }
-                }
-                val share = Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(Intent.EXTRA_TEXT, reportText)
-                }
-                startActivity(Intent.createChooser(share, "Отправить рапортичку"))
-            }
-        }
-        rapCard.addView(etTotal)
-        rapCard.addView(etAbsent)
-        rapCard.addView(sendRapBtn)
-        contentContainer.addView(rapCard)
 
         // 4. GPA Calculator (Калькулятор среднего балла)
         val gpaCard = makeCard()
@@ -1251,24 +1093,6 @@ class MainActivity : AppCompatActivity() {
         }
         updCard.addView(btnCheckUpd)
         contentContainer.addView(updCard)
-    }
-
-    private fun launchMlKitScanner() {
-        val options = GmsDocumentScannerOptions.Builder()
-            .setGalleryImportAllowed(true)
-            .setPageLimit(20)
-            .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_PDF)
-            .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
-            .build()
-
-        val scanner = GmsDocumentScanning.getClient(options)
-        scanner.getStartScanIntent(this)
-            .addOnSuccessListener { intentSender ->
-                scannerLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
-            }
-            .addOnFailureListener { e ->
-                Toast.makeText(this, "Сканер недоступен: ${e.message}", Toast.LENGTH_LONG).show()
-            }
     }
 
     private fun checkGitHubUpdate() {
