@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">РМТ Расписание</string>
+    <string name="widget_large_name">РМТ Расписание (4×2)</string>
+    <string name="widget_mini_name">РМТ Мини-виджет (2×1)</string>
     <string name="widget_desc">Виджет пар и замен Радиомеханического техникума</string>
+    <string name="widget_mini_desc">Компактный виджет текущей и следующей пары РМТ</string>
 </resources>

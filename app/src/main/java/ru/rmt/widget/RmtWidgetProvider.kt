@@ -6,14 +6,12 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.view.View
 import android.widget.RemoteViews
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
-import java.net.URLEncoder
 import java.util.concurrent.Executors
 import kotlin.math.ceil
 
@@ -24,8 +22,15 @@ class RmtWidgetProvider : AppWidgetProvider() {
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray
     ) {
-        for (appWidgetId in appWidgetIds) {
-            updateWidgetAsync(context, appWidgetManager, appWidgetId)
+        val pendingResult = goAsync()
+        executor.execute {
+            try {
+                for (appWidgetId in appWidgetIds) {
+                    fetchAndRenderSync(context, appWidgetManager, appWidgetId)
+                }
+            } finally {
+                pendingResult.finish()
+            }
         }
     }
 
@@ -35,7 +40,7 @@ class RmtWidgetProvider : AppWidgetProvider() {
         if (action != ACTION_REFRESH && action != ACTION_NEXT_PAGE && action != ACTION_PREV_PAGE) return
 
         val manager = AppWidgetManager.getInstance(context)
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val prefs = context.getSharedPreferences(WidgetNetworkHelper.PREFS_NAME, Context.MODE_PRIVATE)
         val singleId = intent.getIntExtra(
             AppWidgetManager.EXTRA_APPWIDGET_ID,
             AppWidgetManager.INVALID_APPWIDGET_ID
@@ -85,9 +90,6 @@ class RmtWidgetProvider : AppWidgetProvider() {
         const val ACTION_REFRESH = "ru.rmt.widget.ACTION_REFRESH"
         const val ACTION_NEXT_PAGE = "ru.rmt.widget.ACTION_NEXT_PAGE"
         const val ACTION_PREV_PAGE = "ru.rmt.widget.ACTION_PREV_PAGE"
-
-        private const val BASE_URL = "https://rmt-schedule-bot.onrender.com"
-        private const val PREFS_NAME = "rmt_widget_prefs"
         private const val PAGE_SIZE = 3
         private val executor = Executors.newSingleThreadExecutor()
 
@@ -98,14 +100,40 @@ class RmtWidgetProvider : AppWidgetProvider() {
             context.sendBroadcast(intent)
         }
 
-        fun updateWidgetAsync(
-            context: Context,
-            appWidgetManager: AppWidgetManager,
-            appWidgetId: Int
-        ) {
-            executor.execute {
-                fetchAndRenderSync(context, appWidgetManager, appWidgetId)
+        private fun applyTheme(context: Context, views: RemoteViews) {
+            val mode = WidgetNetworkHelper.resolveThemeMode(context)
+            val useLight = mode == WidgetNetworkHelper.WidgetThemeMode.SYSTEM && WidgetNetworkHelper.isSystemLight(context)
+
+            when {
+                mode == WidgetNetworkHelper.WidgetThemeMode.GLASS -> {
+                    views.setInt(R.id.widget_root, "setBackgroundResource", R.drawable.bg_widget_glass)
+                    views.setInt(R.id.right_list_area, "setBackgroundResource", R.drawable.bg_widget_right_panel)
+                }
+                useLight -> {
+                    views.setInt(R.id.widget_root, "setBackgroundResource", R.drawable.bg_widget_light)
+                    views.setInt(R.id.right_list_area, "setBackgroundResource", R.drawable.bg_widget_right_light)
+                }
+                else -> {
+                    views.setInt(R.id.widget_root, "setBackgroundResource", R.drawable.bg_widget_main)
+                    views.setInt(R.id.right_list_area, "setBackgroundResource", R.drawable.bg_widget_right_panel)
+                }
             }
+
+            val primaryText = if (useLight) Color.parseColor("#0F172A") else Color.WHITE
+            val secondaryText = if (useLight) Color.parseColor("#475569") else Color.parseColor("#CBD5E1")
+            val mutedText = if (useLight) Color.parseColor("#64748B") else Color.parseColor("#94A3B8")
+
+            views.setTextColor(R.id.tv_main_subject, primaryText)
+            views.setTextColor(R.id.tv_main_time, primaryText)
+            views.setTextColor(R.id.tv_day_label, secondaryText)
+            views.setTextColor(R.id.tv_list_header, secondaryText)
+            views.setTextColor(R.id.tv_group_badge, mutedText)
+            views.setTextColor(R.id.tv_next1_title, primaryText)
+            views.setTextColor(R.id.tv_next2_title, primaryText)
+            views.setTextColor(R.id.tv_next3_title, primaryText)
+            views.setTextColor(R.id.tv_next1_sub, mutedText)
+            views.setTextColor(R.id.tv_next2_sub, mutedText)
+            views.setTextColor(R.id.tv_next3_sub, mutedText)
         }
 
         private fun fetchAndRenderSync(
@@ -113,35 +141,12 @@ class RmtWidgetProvider : AppWidgetProvider() {
             appWidgetManager: AppWidgetManager,
             appWidgetId: Int
         ) {
-            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val prefs = context.getSharedPreferences(WidgetNetworkHelper.PREFS_NAME, Context.MODE_PRIVATE)
             val group = prefs.getString("group", "АТ-26") ?: "АТ-26"
 
             renderFromCacheOrPlaceholder(context, appWidgetManager, appWidgetId, isUpdating = true)
 
-            val endpoint = "$BASE_URL/api/widget?group=${URLEncoder.encode(group, "UTF-8")}"
-            var body: String? = null
-
-            for (attempt in 1..2) {
-                try {
-                    val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                        connectTimeout = 35000
-                        readTimeout = 35000
-                        requestMethod = "GET"
-                        setRequestProperty("Cache-Control", "no-cache")
-                    }
-                    if (conn.responseCode == 200) {
-                        body = conn.inputStream.bufferedReader().use { it.readText() }
-                        break
-                    }
-                } catch (_: Exception) {
-                    if (attempt == 1) {
-                        try {
-                            Thread.sleep(1500)
-                        } catch (_: InterruptedException) {
-                        }
-                    }
-                }
-            }
+            val body = WidgetNetworkHelper.fetchWidgetJsonWithRetry(group)
 
             if (body != null) {
                 prefs.edit()
@@ -166,7 +171,7 @@ class RmtWidgetProvider : AppWidgetProvider() {
             appWidgetId: Int,
             isUpdating: Boolean
         ) {
-            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val prefs = context.getSharedPreferences(WidgetNetworkHelper.PREFS_NAME, Context.MODE_PRIVATE)
             val group = prefs.getString("group", "АТ-26") ?: "АТ-26"
             val cached = prefs.getString("last_json_$group", null)
             val isOffline = prefs.getBoolean("offline_$group", false)
@@ -175,19 +180,11 @@ class RmtWidgetProvider : AppWidgetProvider() {
                 renderFromJson(context, appWidgetManager, appWidgetId, group, cached, isUpdating = isUpdating, isOffline = isOffline)
             } else {
                 val views = RemoteViews(context.packageName, R.layout.widget_rmt)
+                applyTheme(context, views)
                 views.setTextViewText(R.id.tv_group_badge, group)
-                views.setTextViewText(
-                    R.id.tv_status_label,
-                    if (isUpdating) "ОБНОВЛЯЮ..." else "ОФФЛАЙН • ТАПНИ"
-                )
-                views.setTextViewText(
-                    R.id.tv_main_subject,
-                    if (isUpdating) "Бужу сервер..." else "Нет связи"
-                )
-                views.setTextViewText(
-                    R.id.tv_main_cab,
-                    if (isUpdating) "Подожди 5–15 сек." else "Нажми сюда для повтора"
-                )
+                views.setTextViewText(R.id.tv_status_label, if (isUpdating) "ОБНОВЛЯЮ..." else "ОФФЛАЙН • ТАПНИ")
+                views.setTextViewText(R.id.tv_main_subject, if (isUpdating) "Бужу сервер..." else "Нет связи")
+                views.setTextViewText(R.id.tv_main_cab, if (isUpdating) "Подожди 5–20 сек." else "Нажми сюда для повтора")
                 views.setTextViewText(R.id.tv_main_time, "— : —")
                 views.setTextViewText(R.id.tv_day_label, "Группа $group")
                 views.setTextViewText(R.id.tv_dots, "●")
@@ -209,12 +206,13 @@ class RmtWidgetProvider : AppWidgetProvider() {
             group: String
         ) {
             val views = RemoteViews(context.packageName, R.layout.widget_rmt)
+            applyTheme(context, views)
             views.setTextViewText(R.id.tv_group_badge, group)
             views.setTextViewText(R.id.tv_status_label, "ОФФЛАЙН • ТАПНИ")
             views.setTextViewText(R.id.tv_main_subject, "Сервер не ответил")
             views.setTextViewText(R.id.tv_main_cab, "Нажми слева для повтора")
             views.setTextViewText(R.id.tv_main_time, "— : —")
-            views.setTextViewText(R.id.tv_day_label, "Проверь интернет / VPN")
+            views.setTextViewText(R.id.tv_day_label, "Проверь интернет")
             views.setTextViewText(R.id.tv_dots, "●")
             views.setTextViewText(R.id.tv_next1_title, "— Нет данных")
             views.setTextViewText(R.id.tv_next1_sub, "")
@@ -235,9 +233,10 @@ class RmtWidgetProvider : AppWidgetProvider() {
             isUpdating: Boolean,
             isOffline: Boolean
         ) {
-            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val prefs = context.getSharedPreferences(WidgetNetworkHelper.PREFS_NAME, Context.MODE_PRIVATE)
             val json = JSONObject(jsonStr)
             val views = RemoteViews(context.packageName, R.layout.widget_rmt)
+            applyTheme(context, views)
 
             val statusText = when {
                 isUpdating -> "ОБНОВЛЯЮ..."
