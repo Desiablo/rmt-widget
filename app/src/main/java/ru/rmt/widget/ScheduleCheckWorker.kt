@@ -46,6 +46,9 @@ class ScheduleCheckWorker(
                 .putString("cached_app_data_$group", freshJsonStr)
                 .apply()
 
+            RmtWidgetProvider.refreshAll(applicationContext)
+            RmtMiniWidgetProvider.refreshAll(applicationContext)
+
             if (oldFingerprint != null && oldFingerprint != newFingerprint) {
                 val hasRepl = (todayObj?.optBoolean("hasReplacements") == true) ||
                     (tomorrowObj?.optBoolean("hasReplacements") == true)

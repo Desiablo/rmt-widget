@@ -12,6 +12,9 @@ import android.view.View
 import android.widget.RemoteViews
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
 import java.util.concurrent.Executors
 import kotlin.math.ceil
 
@@ -29,7 +32,10 @@ class RmtWidgetProvider : AppWidgetProvider() {
                     fetchAndRenderSync(context, appWidgetManager, appWidgetId)
                 }
             } finally {
-                pendingResult.finish()
+                try {
+                    pendingResult.finish()
+                } catch (_: Exception) {
+                }
             }
         }
     }
@@ -65,7 +71,10 @@ class RmtWidgetProvider : AppWidgetProvider() {
                             fetchAndRenderSync(context, manager, id)
                         }
                     } finally {
-                        pendingResult.finish()
+                        try {
+                            pendingResult.finish()
+                        } catch (_: Exception) {
+                        }
                     }
                 }
             }
@@ -98,6 +107,34 @@ class RmtWidgetProvider : AppWidgetProvider() {
                 action = ACTION_REFRESH
             }
             context.sendBroadcast(intent)
+        }
+
+        private fun fetchWidgetFast(group: String): String? {
+            val endpoint = "${WidgetNetworkHelper.BASE_URL}/api/widget?group=${URLEncoder.encode(group, "UTF-8")}"
+            for (attempt in 1..2) {
+                var conn: HttpURLConnection? = null
+                try {
+                    conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 7000
+                        readTimeout = 8000
+                        requestMethod = "GET"
+                        setRequestProperty("Cache-Control", "no-cache")
+                    }
+                    if (conn.responseCode == 200) {
+                        return conn.inputStream.bufferedReader().use { it.readText() }
+                    }
+                } catch (_: Exception) {
+                    if (attempt == 1) {
+                        try {
+                            Thread.sleep(800)
+                        } catch (_: InterruptedException) {
+                        }
+                    }
+                } finally {
+                    conn?.disconnect()
+                }
+            }
+            return null
         }
 
         private fun applyTheme(context: Context, views: RemoteViews) {
@@ -146,7 +183,7 @@ class RmtWidgetProvider : AppWidgetProvider() {
 
             renderFromCacheOrPlaceholder(context, appWidgetManager, appWidgetId, isUpdating = true)
 
-            val body = WidgetNetworkHelper.fetchWidgetJsonWithRetry(group)
+            val body = fetchWidgetFast(group)
 
             if (body != null) {
                 prefs.edit()
@@ -184,7 +221,7 @@ class RmtWidgetProvider : AppWidgetProvider() {
                 views.setTextViewText(R.id.tv_group_badge, group)
                 views.setTextViewText(R.id.tv_status_label, if (isUpdating) "ОБНОВЛЯЮ..." else "ОФФЛАЙН • ТАПНИ")
                 views.setTextViewText(R.id.tv_main_subject, if (isUpdating) "Бужу сервер..." else "Нет связи")
-                views.setTextViewText(R.id.tv_main_cab, if (isUpdating) "Подожди 5–20 сек." else "Нажми сюда для повтора")
+                views.setTextViewText(R.id.tv_main_cab, if (isUpdating) "Подожди пару сек." else "Нажми сюда для повтора")
                 views.setTextViewText(R.id.tv_main_time, "— : —")
                 views.setTextViewText(R.id.tv_day_label, "Группа $group")
                 views.setTextViewText(R.id.tv_dots, "●")
