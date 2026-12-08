@@ -102,7 +102,7 @@ class MainActivity : AppCompatActivity() {
             setTypeface(null, Typeface.BOLD)
         })
         titleCol.addView(TextView(this).apply {
-            text = "Ижевск • v2.0"
+            text = "Ижевск • v0.2.1 beta"
             setTextColor(Color.parseColor("#94A3B8"))
             textSize = 11f
         })
@@ -1078,7 +1078,7 @@ class MainActivity : AppCompatActivity() {
             setTypeface(null, Typeface.BOLD)
         })
         updCard.addView(TextView(this).apply {
-            text = "Текущая версия: 2.0 (сборка 4)"
+            text = "Текущая версия: 0.2.1 beta"
             setTextColor(Color.parseColor("#94A3B8"))
             textSize = 12f
             setPadding(0, dp(2), 0, dp(8))
@@ -1101,33 +1101,62 @@ class MainActivity : AppCompatActivity() {
         Toast.makeText(this, "Проверяю релизы на GitHub...", Toast.LENGTH_SHORT).show()
         executor.execute {
             try {
-                val url = URL("https://api.github.com/repos/Desiablo/rmt-widget/releases/latest")
+                val currentVersionName = BuildConfig.VERSION_NAME
+                val currentVersionCode = BuildConfig.VERSION_CODE
+                val url = URL("https://api.github.com/repos/Desiablo/rmt-widget/releases")
                 val conn = (url.openConnection() as HttpURLConnection).apply {
                     connectTimeout = 10000
                     readTimeout = 10000
                     setRequestProperty("Accept", "application/vnd.github+json")
                 }
                 if (conn.responseCode == 200) {
-                    val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-                    val tag = json.optString("tag_name", "")
-                    val htmlUrl = json.optString("html_url", "https://github.com/Desiablo/rmt-widget/releases")
+                    val arr = JSONArray(conn.inputStream.bufferedReader().use { it.readText() })
+                    var foundTag: String? = null
+                    var foundHtmlUrl = "https://github.com/Desiablo/rmt-widget/releases"
+
+                    val cleanCurrent = currentVersionName.lowercase().removePrefix("v").trim()
+
+                    for (i in 0 until arr.length()) {
+                        val rel = arr.optJSONObject(i) ?: continue
+                        if (rel.optBoolean("draft", false) || rel.optBoolean("prerelease", false)) continue
+                        val tag = rel.optString("tag_name", "").trim()
+                        if (tag.isEmpty()) continue
+
+                        val normalized = tag.lowercase().removePrefix("v").trim()
+                        if (normalized == "latest") continue
+
+                        val isSameVersion = normalized == cleanCurrent ||
+                            normalized == "$cleanCurrent-$currentVersionCode" ||
+                            normalized == "build-$currentVersionCode"
+
+                        if (!isSameVersion) {
+                            foundTag = tag
+                            foundHtmlUrl = rel.optString("html_url", foundHtmlUrl)
+                            break
+                        }
+                    }
+
                     runOnUiThread {
-                        if (tag.isNotEmpty() && tag != "v2.0") {
+                        if (foundTag != null) {
                             android.app.AlertDialog.Builder(this)
-                                .setTitle("Доступно обновление $tag")
+                                .setTitle("Доступно обновление $foundTag")
                                 .setMessage("Вышла новая версия приложения РМТ. Открыть страницу скачивания APK?")
                                 .setPositiveButton("Скачать") { _, _ ->
-                                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(htmlUrl)))
+                                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(foundHtmlUrl)))
                                 }
                                 .setNegativeButton("Позже", null)
                                 .show()
                         } else {
-                            Toast.makeText(this, "У тебя самая свежая версия!", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(
+                                this,
+                                "У тебя актуальная версия ($currentVersionName, сборка $currentVersionCode)",
+                                Toast.LENGTH_SHORT
+                            ).show()
                         }
                     }
                 } else {
                     runOnUiThread {
-                        Toast.makeText(this, "Новых релизов пока нет (v2.0 актуальна)", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this, "Не удалось получить список релизов", Toast.LENGTH_SHORT).show()
                     }
                 }
             } catch (_: Exception) {
