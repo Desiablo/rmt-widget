@@ -16,8 +16,8 @@ Android-приложение и виджеты на главный экран д
 
 ## Скриншоты
 <!-- Замени ссылки, когда добавишь скриншоты в репозиторий, например docs/home.png и docs/widget.png -->
-- Главный экран приложения: `docs/home.png`
-- Виджеты на рабочем столе: `docs/widget.png`
+- Главный экран приложения: `[docs/home.png](https://postimg.cc/zbHKm0KT)`
+- Виджеты на рабочем столе: `[docs/widget.png](https://postimg.cc/SXTfbn5x)`
 
 ## Скачать APK
 Свежие сборки лежат в разделе [Releases](https://github.com/Desiablo/rmt-widget/releases).
