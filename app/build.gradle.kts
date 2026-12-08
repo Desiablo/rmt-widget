@@ -15,6 +15,10 @@ android {
         versionName = "0.2.1 beta"
     }
 
+    buildFeatures {
+        buildConfig = true
+    }
+
     signingConfigs {
         create("release") {
             val ksFile = file("release.jks")

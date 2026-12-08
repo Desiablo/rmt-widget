@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.text.Editable
@@ -38,9 +39,9 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import org.json.JSONArray
 import org.json.JSONObject
+import ru.rmt.widget.BuildConfig
 import java.net.HttpURLConnection
 import java.net.URL
-import android.net.Uri
 import java.util.Calendar
 import java.util.Locale
 import java.util.concurrent.Executors
@@ -102,7 +103,7 @@ class MainActivity : AppCompatActivity() {
             setTypeface(null, Typeface.BOLD)
         })
         titleCol.addView(TextView(this).apply {
-            text = "Ижевск • v0.2.1 beta"
+            text = "Ижевск • v${BuildConfig.VERSION_NAME}"
             setTextColor(Color.parseColor("#94A3B8"))
             textSize = 11f
         })
@@ -1078,7 +1079,7 @@ class MainActivity : AppCompatActivity() {
             setTypeface(null, Typeface.BOLD)
         })
         updCard.addView(TextView(this).apply {
-            text = "Текущая версия: 0.2.1 beta"
+            text = "Текущая версия: ${BuildConfig.VERSION_NAME}"
             setTextColor(Color.parseColor("#94A3B8"))
             textSize = 12f
             setPadding(0, dp(2), 0, dp(8))
