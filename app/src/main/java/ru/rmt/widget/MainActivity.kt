@@ -686,8 +686,10 @@ class MainActivity : AppCompatActivity() {
             setTypeface(null, Typeface.BOLD)
         })
         lunchCard.addView(TextView(this).apply {
-            text = "• 1 поток (10:40 – 11:00): СЛ-26-1/2, М-26-1/2, РМ-26, РА-26-1/2, АТ-26, Э-26\n" +
-                "• 2 поток (11:00 – 11:20): СЛ-25-1/2, М-25-1/2, РМ-25, РА-25, АТ-25, Э-25\n" +
+            text = "• 1 поток (10:40 – 11:00): СЛ-26-1/2, М-26-1/2, РМ-26, РА-26-1/2, АТ-26, Э-26
+" +
+                "• 2 поток (11:00 – 11:20): СЛ-25-1/2, М-25-1/2, РМ-25, РА-25, АТ-25, Э-25
+" +
                 "• 3 поток (12:05 – 12:25): СЛ-24-1/2, РА-24, АТ-24-1/2"
             setTextColor(Color.parseColor("#CBD5E1"))
             textSize = 12f
@@ -820,7 +822,8 @@ class MainActivity : AppCompatActivity() {
             setTypeface(null, Typeface.BOLD)
         })
         absCard.addView(TextView(this).apply {
-            text = "Уважительные (справка): $excHours ч  •  Неуважительные: $unexcHours ч\nВсего пропущено: ${excHours + unexcHours} ч"
+            text = "Уважительные (справка): $excHours ч  •  Неуважительные: $unexcHours ч
+Всего пропущено: ${excHours + unexcHours} ч"
             setTextColor(if (unexcHours >= 20) Color.parseColor("#FCA5A5") else Color.parseColor("#CBD5E1"))
             textSize = 12.5f
             setPadding(0, dp(4), 0, dp(8))
@@ -1104,60 +1107,34 @@ class MainActivity : AppCompatActivity() {
             try {
                 val currentVersionName = BuildConfig.VERSION_NAME
                 val currentVersionCode = BuildConfig.VERSION_CODE
-                val url = URL("https://api.github.com/repos/Desiablo/rmt-widget/releases")
-                val conn = (url.openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 10000
-                    readTimeout = 10000
-                    setRequestProperty("Accept", "application/vnd.github+json")
+                val latestRelease = fetchLatestGitHubRelease()
+
+                if (latestRelease == null) {
+                    runOnUiThread {
+                        Toast.makeText(this, "Не удалось проверить обновления", Toast.LENGTH_SHORT).show()
+                    }
+                    return@execute
                 }
-                if (conn.responseCode == 200) {
-                    val arr = JSONArray(conn.inputStream.bufferedReader().use { it.readText() })
-                    var foundTag: String? = null
-                    var foundHtmlUrl = "https://github.com/Desiablo/rmt-widget/releases"
 
-                    val cleanCurrent = currentVersionName.lowercase().removePrefix("v").trim()
+                val (latestTag, downloadPageUrl) = latestRelease
+                val isNewer = isRemoteVersionNewer(latestTag, currentVersionName)
 
-                    for (i in 0 until arr.length()) {
-                        val rel = arr.optJSONObject(i) ?: continue
-                        if (rel.optBoolean("draft", false) || rel.optBoolean("prerelease", false)) continue
-                        val tag = rel.optString("tag_name", "").trim()
-                        if (tag.isEmpty()) continue
-
-                        val normalized = tag.lowercase().removePrefix("v").trim()
-                        if (normalized == "latest") continue
-
-                        val isSameVersion = normalized == cleanCurrent ||
-                            normalized == "$cleanCurrent-$currentVersionCode" ||
-                            normalized == "build-$currentVersionCode"
-
-                        if (!isSameVersion) {
-                            foundTag = tag
-                            foundHtmlUrl = rel.optString("html_url", foundHtmlUrl)
-                            break
-                        }
-                    }
-
-                    runOnUiThread {
-                        if (foundTag != null) {
-                            android.app.AlertDialog.Builder(this)
-                                .setTitle("Доступно обновление $foundTag")
-                                .setMessage("Вышла новая версия приложения РМТ. Открыть страницу скачивания APK?")
-                                .setPositiveButton("Скачать") { _, _ ->
-                                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(foundHtmlUrl)))
-                                }
-                                .setNegativeButton("Позже", null)
-                                .show()
-                        } else {
-                            Toast.makeText(
-                                this,
-                                "У тебя актуальная версия ($currentVersionName, сборка $currentVersionCode)",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        }
-                    }
-                } else {
-                    runOnUiThread {
-                        Toast.makeText(this, "Не удалось получить список релизов", Toast.LENGTH_SHORT).show()
+                runOnUiThread {
+                    if (isNewer) {
+                        android.app.AlertDialog.Builder(this)
+                            .setTitle("Доступно обновление $latestTag")
+                            .setMessage("Вышла новая версия приложения РМТ (установлена $currentVersionName). Открыть страницу скачивания APK?")
+                            .setPositiveButton("Скачать") { _, _ ->
+                                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(downloadPageUrl)))
+                            }
+                            .setNegativeButton("Позже", null)
+                            .show()
+                    } else {
+                        Toast.makeText(
+                            this,
+                            "У тебя актуальная версия ($currentVersionName, сборка $currentVersionCode)",
+                            Toast.LENGTH_SHORT
+                        ).show()
                     }
                 }
             } catch (_: Exception) {
@@ -1166,6 +1143,79 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    private fun fetchLatestGitHubRelease(): Pair<String, String>? {
+        // 1. Основной способ: HTML-редирект без API-лимитов (не ловит 403 на общем IP)
+        try {
+            val latestUrl = URL("https://github.com/Desiablo/rmt-widget/releases/latest")
+            val conn = (latestUrl.openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                connectTimeout = 8000
+                readTimeout = 8000
+                setRequestProperty("User-Agent", "RMT-Widget-Android")
+            }
+            val code = conn.responseCode
+            val location = conn.getHeaderField("Location") ?: ""
+            conn.disconnect()
+
+            if (code in 300..399 && location.contains("/releases/tag/")) {
+                val tag = Uri.decode(location.substringAfterLast("/releases/tag/").substringBefore("?").trim())
+                if (tag.isNotEmpty() && !tag.equals("latest", ignoreCase = true)) {
+                    val fullUrl = if (location.startsWith("http")) location else "https://github.com$location"
+                    return tag to fullUrl
+                }
+            }
+        } catch (_: Exception) {
+        }
+
+        // 2. Запасной способ: GitHub API (учитывает и beta-релизы)
+        val apiUrl = URL("https://api.github.com/repos/Desiablo/rmt-widget/releases")
+        val conn = (apiUrl.openConnection() as HttpURLConnection).apply {
+            connectTimeout = 8000
+            readTimeout = 8000
+            setRequestProperty("Accept", "application/vnd.github+json")
+            setRequestProperty("User-Agent", "RMT-Widget-Android")
+        }
+        if (conn.responseCode != 200) return null
+
+        val arr = JSONArray(conn.inputStream.bufferedReader().use { it.readText() })
+        for (i in 0 until arr.length()) {
+            val rel = arr.optJSONObject(i) ?: continue
+            if (rel.optBoolean("draft", false)) continue
+            val tag = rel.optString("tag_name", "").trim()
+            if (tag.isEmpty() || tag.equals("latest", ignoreCase = true)) continue
+            val htmlUrl = rel.optString("html_url", "https://github.com/Desiablo/rmt-widget/releases")
+            return tag to htmlUrl
+        }
+        return null
+    }
+
+    private fun normalizeVersionParts(raw: String): Pair<List<Int>, String> {
+        val cleaned = raw.lowercase(Locale.US)
+            .removePrefix("v")
+            .trim()
+            .replace(Regex("\\s+"), "-")
+        val numericPart = cleaned.substringBefore("-")
+        val suffix = cleaned.substringAfter("-", "")
+        val nums = numericPart.split(".").map { it.toIntOrNull() ?: 0 }
+        return nums to suffix
+    }
+
+    private fun isRemoteVersionNewer(remoteRaw: String, localRaw: String): Boolean {
+        val (remoteNums, remoteSuffix) = normalizeVersionParts(remoteRaw)
+        val (localNums, localSuffix) = normalizeVersionParts(localRaw)
+        val maxLen = maxOf(remoteNums.size, localNums.size)
+
+        for (i in 0 until maxLen) {
+            val r = remoteNums.getOrElse(i) { 0 }
+            val l = localNums.getOrElse(i) { 0 }
+            if (r != l) return r > l
+        }
+
+        if (remoteSuffix == localSuffix) return false
+        if (remoteSuffix.isEmpty() && localSuffix.isNotEmpty()) return true
+        return false
     }
 
     private fun requestPinWidget(providerClass: Class<*>) {

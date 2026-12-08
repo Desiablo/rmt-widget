@@ -7,13 +7,13 @@ android {
     namespace = "ru.rmt.widget"
     compileSdk = 34
 
-    defaultConfig {
-        applicationId = "ru.rmt.widget"
-        minSdk = 24
-        targetSdk = 34
-        versionCode = 4
-        versionName = "0.2.1 beta"
-    }
+defaultConfig {
+    applicationId = "ru.rmt.widget"
+    minSdk = 24
+    targetSdk = 34
+    versionCode = 4
+    versionName = "0.2.1-beta"
+}
 
     buildFeatures {
         buildConfig = true
