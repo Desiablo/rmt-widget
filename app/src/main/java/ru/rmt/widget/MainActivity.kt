@@ -2,6 +2,8 @@ package ru.rmt.widget
 
 import android.Manifest
 import android.appwidget.AppWidgetManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -16,20 +18,16 @@ import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
 import android.view.Gravity
-import android.view.View
 import android.view.ViewGroup
-import android.widget.ArrayAdapter
-import android.widget.Button
 import android.widget.EditText
-import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Spinner
-import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.SwitchCompat
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.work.Constraints
@@ -39,7 +37,6 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import org.json.JSONArray
 import org.json.JSONObject
-import ru.rmt.widget.BuildConfig
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Calendar
@@ -53,10 +50,11 @@ class MainActivity : AppCompatActivity() {
     private val prefs by lazy { getSharedPreferences(WidgetNetworkHelper.PREFS_NAME, Context.MODE_PRIVATE) }
 
     private var currentTab = 0
-    private var selectedDayTab = 0 // 0 = Сегодня, 1 = Завтра
-    private var selectedBellDay = 1 // 0 = Пн, 1 = Вт-Пт, 2 = Сб
+    private var selectedDayTab = 0
+    private var selectedBellDay = 1
     private var appDataJson: JSONObject? = null
     private var teacherQuery = ""
+    private var userManuallyPickedDay = false
     private lateinit var contentContainer: LinearLayout
     private lateinit var navButtons: List<TextView>
     private lateinit var groupChipsRow: LinearLayout
@@ -78,7 +76,6 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
-        // Top App Bar
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -127,15 +124,21 @@ class MainActivity : AppCompatActivity() {
         topBar.addView(refreshTopBtn)
         root.addView(topBar)
 
-        // Quick Saved Groups Switcher Bar
+        val chipsScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
         groupChipsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(18), dp(2), dp(18), dp(8))
         }
-        root.addView(groupChipsRow)
+        chipsScroll.addView(groupChipsRow)
+        root.addView(chipsScroll)
 
-        // Main Scroll Container
         val scroll = ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -151,7 +154,6 @@ class MainActivity : AppCompatActivity() {
         scroll.addView(contentContainer)
         root.addView(scroll)
 
-        // Bottom Navigation Bar
         val bottomBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(Color.parseColor("#121520"))
@@ -179,12 +181,12 @@ class MainActivity : AppCompatActivity() {
 
         setContentView(root)
 
-        // Load cached app data immediately
         val currentGroup = getActiveGroup()
         val cachedStr = prefs.getString("cached_app_data_$currentGroup", null)
         if (cachedStr != null) {
             try {
                 appDataJson = JSONObject(cachedStr)
+                maybeAutoSelectTomorrow()
             } catch (_: Exception) {
             }
         }
@@ -193,6 +195,23 @@ class MainActivity : AppCompatActivity() {
         updateNavHighlight()
         renderCurrentTab()
         fetchAppData(forceToast = false)
+    }
+
+    private fun maybeAutoSelectTomorrow() {
+        if (userManuallyPickedDay) return
+        val todayObj = appDataJson?.optJSONObject("today") ?: return
+        val tomorrowObj = appDataJson?.optJSONObject("tomorrow") ?: return
+        if (tomorrowObj.optBoolean("notFound", false) || tomorrowObj.optBoolean("isSunday", false)) return
+
+        val lessons = todayObj.optJSONArray("lessons") ?: return
+        if (lessons.length() == 0) return
+
+        val lastLesson = lessons.getJSONObject(lessons.length() - 1)
+        val lastEnd = parseTimeMinutes(lastLesson.optString("timeEnd", "")) ?: return
+        val nowMin = getCurrentMinutesOfDay()
+        if (nowMin >= lastEnd) {
+            selectedDayTab = 1
+        }
     }
 
     private fun getActiveGroup(): String {
@@ -204,7 +223,7 @@ class MainActivity : AppCompatActivity() {
         val savedSet = getSavedGroups().toMutableList()
         if (!savedSet.contains(group)) {
             savedSet.add(0, group)
-            if (savedSet.size > 4) savedSet.removeLast()
+            if (savedSet.size > 6) savedSet.removeLast()
             prefs.edit().putString("saved_groups", savedSet.joinToString(",")).apply()
         }
         val cachedStr = prefs.getString("cached_app_data_$group", null)
@@ -219,9 +238,51 @@ class MainActivity : AppCompatActivity() {
         RmtMiniWidgetProvider.refreshAll(this)
     }
 
+    private fun removeSavedGroup(groupToRemove: String) {
+        val currentList = getSavedGroups().toMutableList()
+        if (currentList.size <= 1) {
+            Toast.makeText(this, "Нельзя удалить единственную группу", Toast.LENGTH_SHORT).show()
+            return
+        }
+        currentList.remove(groupToRemove)
+        prefs.edit()
+            .putString("saved_groups", currentList.joinToString(","))
+            .remove("cached_app_data_$groupToRemove")
+            .remove("last_json_$groupToRemove")
+            .remove("bg_fingerprint_$groupToRemove")
+            .apply()
+
+        if (getActiveGroup() == groupToRemove) {
+            setActiveGroup(currentList.first())
+        } else {
+            rebuildGroupChips()
+        }
+        Toast.makeText(this, "Группа $groupToRemove удалена", Toast.LENGTH_SHORT).show()
+    }
+
     private fun getSavedGroups(): List<String> {
         val raw = prefs.getString("saved_groups", "АТ-26") ?: "АТ-26"
         return raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+    }
+
+    private fun getAvailableGroups(): List<String> {
+        val remoteArr = appDataJson?.optJSONArray("groups")
+        if (remoteArr != null && remoteArr.length() > 0) {
+            val list = mutableListOf<String>()
+            for (i in 0 until remoteArr.length()) {
+                val g = remoteArr.optString(i, "").trim()
+                if (g.isNotEmpty()) list.add(g)
+            }
+            if (list.isNotEmpty()) return list
+        }
+        val allGroupsToday = appDataJson?.optJSONObject("allGroupsToday")
+        if (allGroupsToday != null && allGroupsToday.length() > 0) {
+            val keys = mutableListOf<String>()
+            val it = allGroupsToday.keys()
+            while (it.hasNext()) keys.add(it.next())
+            if (keys.isNotEmpty()) return keys.sorted()
+        }
+        return RmtStaticData.ALL_GROUPS
     }
 
     private fun rebuildGroupChips() {
@@ -245,6 +306,10 @@ class MainActivity : AppCompatActivity() {
                 setOnClickListener {
                     if (grp != active) setActiveGroup(grp)
                 }
+                setOnLongClickListener {
+                    confirmRemoveGroupDialog(grp)
+                    true
+                }
             }
             groupChipsRow.addView(chip)
         }
@@ -256,13 +321,56 @@ class MainActivity : AppCompatActivity() {
             setTextColor(Color.parseColor("#CBD5E1"))
             setPadding(dp(10), dp(5), dp(10), dp(5))
             background = makeRoundRect("#151822", 10, "#2A3042")
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = if (saved.size > 1) dp(8) else 0 }
             setOnClickListener { showGroupPickerDialog() }
         }
         groupChipsRow.addView(addBtn)
+
+        if (saved.size > 1) {
+            val manageBtn = TextView(this).apply {
+                text = "✕"
+                textSize = 12f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#94A3B8"))
+                setPadding(dp(9), dp(5), dp(9), dp(5))
+                background = makeRoundRect("#151822", 10, "#2A3042")
+                setOnClickListener { showManageSavedGroupsDialog() }
+            }
+            groupChipsRow.addView(manageBtn)
+        }
+    }
+
+    private fun confirmRemoveGroupDialog(group: String) {
+        if (getSavedGroups().size <= 1) {
+            Toast.makeText(this, "Нельзя удалить единственную сохранённую группу", Toast.LENGTH_SHORT).show()
+            return
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Удалить группу $group?")
+            .setMessage("Группа исчезнет из панели быстрого доступа, а её кэш очистится.")
+            .setPositiveButton("Удалить") { _, _ -> removeSavedGroup(group) }
+            .setNegativeButton("Отмена", null)
+            .show()
+    }
+
+    private fun showManageSavedGroupsDialog() {
+        val saved = getSavedGroups()
+        if (saved.size <= 1) return
+        val items = saved.map { "🗑 Удалить $it" }.toTypedArray()
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Управление сохранёнными группами")
+            .setItems(items) { _, which ->
+                removeSavedGroup(saved[which])
+            }
+            .setNegativeButton("Закрыть", null)
+            .show()
     }
 
     private fun showGroupPickerDialog() {
-        val groupsArray = RmtStaticData.ALL_GROUPS.toTypedArray()
+        val groupsArray = getAvailableGroups().toTypedArray()
         android.app.AlertDialog.Builder(this)
             .setTitle("Выбери учебную группу РМТ")
             .setItems(groupsArray) { _, which ->
@@ -292,6 +400,7 @@ class MainActivity : AppCompatActivity() {
                     prefs.edit().putString("cached_app_data_$group", jsonStr).apply()
                     try {
                         appDataJson = JSONObject(jsonStr)
+                        maybeAutoSelectTomorrow()
                         if (currentTab == 0 || currentTab == 2) renderCurrentTab()
                         if (forceToast) Toast.makeText(this, "Расписание обновлено", Toast.LENGTH_SHORT).show()
                     } catch (_: Exception) {
@@ -314,11 +423,9 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // ==================== TAB 0: SCHEDULE ====================
     private fun renderScheduleTab() {
         val group = getActiveGroup()
 
-        // Countdown banner (Session / Holidays)
         val countdownCard = makeCard("#1A1320", "#44D91E36")
         val (cdTitle, cdSub) = computeSemesterCountdown()
         countdownCard.addView(TextView(this).apply {
@@ -335,7 +442,6 @@ class MainActivity : AppCompatActivity() {
         })
         contentContainer.addView(countdownCard)
 
-        // Day Toggle (Сегодня / Завтра)
         val dayToggleRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
@@ -353,7 +459,11 @@ class MainActivity : AppCompatActivity() {
             setTextColor(if (selectedDayTab == 0) Color.WHITE else Color.parseColor("#94A3B8"))
             background = if (selectedDayTab == 0) makeRoundRect("#D91E36", 12) else makeRoundRect("#151822", 12, "#262B3D")
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
-            setOnClickListener { selectedDayTab = 0; renderCurrentTab() }
+            setOnClickListener {
+                userManuallyPickedDay = true
+                selectedDayTab = 0
+                renderCurrentTab()
+            }
         }
 
         val tomorrowBtn = TextView(this).apply {
@@ -365,7 +475,11 @@ class MainActivity : AppCompatActivity() {
             setTextColor(if (selectedDayTab == 1) Color.WHITE else Color.parseColor("#94A3B8"))
             background = if (selectedDayTab == 1) makeRoundRect("#D91E36", 12) else makeRoundRect("#151822", 12, "#262B3D")
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            setOnClickListener { selectedDayTab = 1; renderCurrentTab() }
+            setOnClickListener {
+                userManuallyPickedDay = true
+                selectedDayTab = 1
+                renderCurrentTab()
+            }
         }
 
         dayToggleRow.addView(todayBtn)
@@ -399,7 +513,6 @@ class MainActivity : AppCompatActivity() {
         val isSunday = dayObj.optBoolean("isSunday", false)
         val notFound = dayObj.optBoolean("notFound", false)
 
-        // Header info row
         val headerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -418,21 +531,40 @@ class MainActivity : AppCompatActivity() {
 
         if (hasRepl) {
             headerRow.addView(TextView(this).apply {
-                text = "⚡ ЕСТЬ ЗАМЕНЫ"
+                text = "⚡ ЗАМЕНЫ"
                 setTextColor(Color.parseColor("#FCA5A5"))
                 textSize = 10.5f
                 setTypeface(null, Typeface.BOLD)
                 setPadding(dp(8), dp(3), dp(8), dp(3))
                 background = makeRoundRect("#38D91E36", 8)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(6) }
             })
         } else if (isShort) {
             headerRow.addView(TextView(this).apply {
-                text = "⏱ СОКРАЩЁННЫЙ"
+                text = "⏱ СОКР."
                 setTextColor(Color.parseColor("#FDE047"))
                 textSize = 10.5f
                 setTypeface(null, Typeface.BOLD)
                 setPadding(dp(8), dp(3), dp(8), dp(3))
                 background = makeRoundRect("#33EAB308", 8)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(6) }
+            })
+        }
+
+        val lessons = dayObj.optJSONArray("lessons") ?: JSONArray()
+        if (!isSunday && !notFound && lessons.length() > 0) {
+            headerRow.addView(TextView(this).apply {
+                text = "📋"
+                textSize = 12f
+                setPadding(dp(8), dp(3), dp(8), dp(3))
+                background = makeRoundRect("#1A1F2E", 8, "#2D3548")
+                setOnClickListener { copyScheduleToClipboard(group, dateStr, lessons) }
             })
         }
         contentContainer.addView(headerRow)
@@ -461,7 +593,6 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        val lessons = dayObj.optJSONArray("lessons") ?: JSONArray()
         if (lessons.length() == 0) {
             val emptyCard = makeCard()
             emptyCard.addView(TextView(this).apply {
@@ -581,7 +712,6 @@ class MainActivity : AppCompatActivity() {
             contentContainer.addView(lessonCard)
         }
 
-        // Day summary footer
         val hours = totalMins / 60
         val mins = totalMins % 60
         contentContainer.addView(TextView(this).apply {
@@ -593,7 +723,28 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
-    // ==================== TAB 1: BELLS ====================
+    private fun copyScheduleToClipboard(group: String, dateStr: String, lessons: JSONArray) {
+        val text = buildString {
+            appendLine("📅 Расписание РМТ • $group ($dateStr)")
+            for (i in 0 until lessons.length()) {
+                val item = lessons.getJSONObject(i)
+                val num = item.optInt("num", 0)
+                val title = item.optString("title", "")
+                val ts = item.optString("timeStart", "")
+                val te = item.optString("timeEnd", "")
+                val cab = item.optString("cab", "")
+                val prefix = if (num == 0) "• Утро" else "$num."
+                val timePart = if (ts.isNotEmpty() && te.isNotEmpty()) " ($ts–$te)" else ""
+                val cabPart = if (cab.isNotEmpty()) " — $cab" else ""
+                appendLine("$prefix $title$timePart$cabPart")
+            }
+        }.trim()
+
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("Расписание РМТ", text))
+        Toast.makeText(this, "Расписание скопировано в буфер", Toast.LENGTH_SHORT).show()
+    }
+
     private fun renderBellsTab() {
         contentContainer.addView(TextView(this).apply {
             text = "Расписание звонков РМТ"
@@ -672,7 +823,6 @@ class MainActivity : AppCompatActivity() {
             contentContainer.addView(card)
         }
 
-        // Lunch waves card
         val lunchCard = makeCard("#161924", "#2E3548").apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -686,8 +836,10 @@ class MainActivity : AppCompatActivity() {
             setTypeface(null, Typeface.BOLD)
         })
         lunchCard.addView(TextView(this).apply {
-            text = "• 1 поток (10:40 – 11:00): СЛ-26-1/2, М-26-1/2, РМ-26, РА-26-1/2, АТ-26, Э-26\n" +
-                "• 2 поток (11:00 – 11:20): СЛ-25-1/2, М-25-1/2, РМ-25, РА-25, АТ-25, Э-25\n" +
+            text = "• 1 поток (10:40 – 11:00): СЛ-26-1/2, М-26-1/2, РМ-26, РА-26-1/2, АТ-26, Э-26
+" +
+                "• 2 поток (11:00 – 11:20): СЛ-25-1/2, М-25-1/2, РМ-25, РА-25, АТ-25, Э-25
+" +
                 "• 3 поток (12:05 – 12:25): СЛ-24-1/2, РА-24, АТ-24-1/2"
             setTextColor(Color.parseColor("#CBD5E1"))
             textSize = 12f
@@ -696,7 +848,6 @@ class MainActivity : AppCompatActivity() {
         contentContainer.addView(lunchCard)
     }
 
-    // ==================== TAB 2: TEACHERS SEARCH ====================
     private fun renderTeachersTab() {
         contentContainer.addView(TextView(this).apply {
             text = "Преподаватели и мастера РМТ"
@@ -801,9 +952,7 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
-    // ==================== TAB 3: STUDENT TOOLS ====================
     private fun renderToolsTab() {
-        // 2. Absence Counter (Счётчик пропусков Н-ок)
         val absCard = makeCard().apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -820,7 +969,8 @@ class MainActivity : AppCompatActivity() {
             setTypeface(null, Typeface.BOLD)
         })
         absCard.addView(TextView(this).apply {
-            text = "Уважительные (справка): $excHours ч  •  Неуважительные: $unexcHours ч\nВсего пропущено: ${excHours + unexcHours} ч"
+            text = "Уважительные (справка): $excHours ч  •  Неуважительные: $unexcHours ч
+Всего пропущено: ${excHours + unexcHours} ч"
             setTextColor(if (unexcHours >= 20) Color.parseColor("#FCA5A5") else Color.parseColor("#CBD5E1"))
             textSize = 12.5f
             setPadding(0, dp(4), 0, dp(8))
@@ -874,7 +1024,6 @@ class MainActivity : AppCompatActivity() {
         absCard.addView(absRow)
         contentContainer.addView(absCard)
 
-        // 4. GPA Calculator (Калькулятор среднего балла)
         val gpaCard = makeCard()
         gpaCard.addView(TextView(this).apply {
             text = "🎓 Калькулятор среднего балла"
@@ -882,44 +1031,55 @@ class MainActivity : AppCompatActivity() {
             textSize = 15f
             setTypeface(null, Typeface.BOLD)
         })
+        val savedGrades = prefs.getString("saved_grades", "") ?: ""
         val etGrades = EditText(this).apply {
             hint = "Введи оценки подряд (например: 5453455)"
             inputType = InputType.TYPE_CLASS_NUMBER
             setTextColor(Color.WHITE)
             setHintTextColor(Color.parseColor("#64748B"))
             textSize = 14f
+            setText(savedGrades)
+            setSelection(savedGrades.length)
             setPadding(dp(12), dp(8), dp(12), dp(8))
             background = makeRoundRect("#0F1118", 10, "#2A3042")
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) }
         }
         val tvGpaResult = TextView(this).apply {
-            text = "Средний балл: —"
             setTextColor(Color.parseColor("#86EFAC"))
             textSize = 13.5f
             setTypeface(null, Typeface.BOLD)
             setPadding(0, dp(8), 0, 0)
         }
+
+        fun updateGpaText(raw: String) {
+            val digits = raw.mapNotNull { ch ->
+                val v = ch.digitToIntOrNull()
+                if (v != null && v in 2..5) v else null
+            }
+            if (digits.isEmpty()) {
+                tvGpaResult.text = "Средний балл: —"
+            } else {
+                val avg = digits.average()
+                val formatted = String.format(Locale.US, "%.2f", avg)
+                val need5 = if (avg < 4.5) {
+                    var count5 = 0
+                    val sum = digits.sum()
+                    val n = digits.size
+                    while ((sum + 5.0 * count5) / (n + count5) < 4.5 && count5 < 50) count5++
+                    " • До 4.5 (пятёрка): нужно $count5 пят."
+                } else " • Идёт на пятёрку (≥ 4.5)!"
+                tvGpaResult.text = "Средний балл: $formatted (${digits.size} оц.)$need5"
+            }
+        }
+
+        updateGpaText(savedGrades)
+
         etGrades.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                val digits = (s?.toString() ?: "").mapNotNull { ch ->
-                    val v = ch.digitToIntOrNull()
-                    if (v != null && v in 2..5) v else null
-                }
-                if (digits.isEmpty()) {
-                    tvGpaResult.text = "Средний балл: —"
-                } else {
-                    val avg = digits.average()
-                    val formatted = String.format(Locale.US, "%.2f", avg)
-                    val need5 = if (avg < 4.5) {
-                        var count5 = 0
-                        var sum = digits.sum()
-                        var n = digits.size
-                        while ((sum + 5.0 * count5) / (n + count5) < 4.5 && count5 < 50) count5++
-                        " • До «5» нужно пятёрок: $count5"
-                    } else " • Идёт на пятёрку!"
-                    tvGpaResult.text = "Средний балл: $formatted (${digits.size} оц.)$need5"
-                }
+                val str = s?.toString() ?: ""
+                prefs.edit().putString("saved_grades", str).apply()
+                updateGpaText(str)
             }
             override fun afterTextChanged(s: Editable?) {}
         })
@@ -928,9 +1088,7 @@ class MainActivity : AppCompatActivity() {
         contentContainer.addView(gpaCard)
     }
 
-    // ==================== TAB 4: WIDGET SETTINGS & OTA ====================
     private fun renderSettingsTab() {
-        // 1. Widget Theme Selector
         val themeCard = makeCard().apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -953,8 +1111,11 @@ class MainActivity : AppCompatActivity() {
         val currentTheme = prefs.getString("widget_theme", "rmt_dark") ?: "rmt_dark"
         val themes = listOf(
             Triple("rmt_dark", "Фирменный РМТ (тёмно-бордовый)", "Классический градиент техникума"),
+            Triple("material_you", "Material You (Динамический)", "Подстраивается под палитру обоев Android 12+"),
             Triple("system", "Системный (День / Ночь)", "Светлый днём, тёмный ночью"),
-            Triple("glass", "Полупрозрачное стекло", "Эффект матового стекла поверх обоев")
+            Triple("glass", "Полупрозрачное стекло", "Эффект матового стекла поверх обоев"),
+            Triple("amoled", "Минимализм AMOLED", "Глубокий чёрный фон без лишних акцентов"),
+            Triple("clear", "Кристально прозрачный", "Почти невидимая подложка поверх обоев")
         )
 
         for ((key, title, desc) in themes) {
@@ -989,7 +1150,6 @@ class MainActivity : AppCompatActivity() {
         }
         contentContainer.addView(themeCard)
 
-        // 2. Pin Widgets Directly to Home Screen
         val pinCard = makeCard().apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1032,7 +1192,6 @@ class MainActivity : AppCompatActivity() {
         pinCard.addView(pinRow)
         contentContainer.addView(pinCard)
 
-        // 3. Background Notifications Switch
         val notifCard = makeCard().apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1058,7 +1217,7 @@ class MainActivity : AppCompatActivity() {
             setTextColor(Color.parseColor("#94A3B8"))
             textSize = 11.5f
         })
-        val swNotif = Switch(this).apply {
+        val swNotif = SwitchCompat(this).apply {
             isChecked = prefs.getBoolean("bg_notify_enabled", true)
             setOnCheckedChangeListener { _, checked ->
                 prefs.edit().putBoolean("bg_notify_enabled", checked).apply()
@@ -1070,7 +1229,6 @@ class MainActivity : AppCompatActivity() {
         notifCard.addView(notifRow)
         contentContainer.addView(notifCard)
 
-        // 4. GitHub Releases Update Checker
         val updCard = makeCard()
         updCard.addView(TextView(this).apply {
             text = "🚀 Обновление приложения"
@@ -1143,7 +1301,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun fetchLatestGitHubRelease(): Pair<String, String>? {
-        // 1. Основной способ: HTML-редирект без API-лимитов (не ловит 403 на общем IP)
         try {
             val latestUrl = URL("https://github.com/Desiablo/rmt-widget/releases/latest")
             val conn = (latestUrl.openConnection() as HttpURLConnection).apply {
@@ -1166,7 +1323,6 @@ class MainActivity : AppCompatActivity() {
         } catch (_: Exception) {
         }
 
-        // 2. Запасной способ: GitHub API (учитывает и beta-релизы)
         val apiUrl = URL("https://api.github.com/repos/Desiablo/rmt-widget/releases")
         val conn = (apiUrl.openConnection() as HttpURLConnection).apply {
             connectTimeout = 8000
@@ -1174,16 +1330,19 @@ class MainActivity : AppCompatActivity() {
             setRequestProperty("Accept", "application/vnd.github+json")
             setRequestProperty("User-Agent", "RMT-Widget-Android")
         }
-        if (conn.responseCode != 200) return null
-
-        val arr = JSONArray(conn.inputStream.bufferedReader().use { it.readText() })
-        for (i in 0 until arr.length()) {
-            val rel = arr.optJSONObject(i) ?: continue
-            if (rel.optBoolean("draft", false)) continue
-            val tag = rel.optString("tag_name", "").trim()
-            if (tag.isEmpty() || tag.equals("latest", ignoreCase = true)) continue
-            val htmlUrl = rel.optString("html_url", "https://github.com/Desiablo/rmt-widget/releases")
-            return tag to htmlUrl
+        try {
+            if (conn.responseCode != 200) return null
+            val arr = JSONArray(conn.inputStream.bufferedReader().use { it.readText() })
+            for (i in 0 until arr.length()) {
+                val rel = arr.optJSONObject(i) ?: continue
+                if (rel.optBoolean("draft", false)) continue
+                val tag = rel.optString("tag_name", "").trim()
+                if (tag.isEmpty() || tag.equals("latest", ignoreCase = true)) continue
+                val htmlUrl = rel.optString("html_url", "https://github.com/Desiablo/rmt-widget/releases")
+                return tag to htmlUrl
+            }
+        } finally {
+            conn.disconnect()
         }
         return null
     }
@@ -1192,7 +1351,7 @@ class MainActivity : AppCompatActivity() {
         val cleaned = raw.lowercase(Locale.US)
             .removePrefix("v")
             .trim()
-            .replace(Regex("\\s+"), "-")
+            .replace(Regex("\s+"), "-")
         val numericPart = cleaned.substringBefore("-")
         val suffix = cleaned.substringAfter("-", "")
         val nums = numericPart.split(".").map { it.toIntOrNull() ?: 0 }
@@ -1256,10 +1415,9 @@ class MainActivity : AppCompatActivity() {
     private fun computeSemesterCountdown(): Pair<String, String> {
         val now = Calendar.getInstance()
         val year = now.get(Calendar.YEAR)
-        val month = now.get(Calendar.MONTH) // 0-based
+        val month = now.get(Calendar.MONTH)
         val day = now.get(Calendar.DAY_OF_MONTH)
 
-        // Зимние каникулы: 31 декабря - 13 января
         if ((month == Calendar.DECEMBER && day >= 31) || (month == Calendar.JANUARY && day <= 13)) {
             val endHolidays = Calendar.getInstance().apply {
                 val targetYear = if (month == Calendar.DECEMBER) year + 1 else year

@@ -8,14 +8,12 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.view.View
 import android.widget.RemoteViews
+import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
-import java.net.URLEncoder
-import java.util.concurrent.Executors
 import kotlin.math.ceil
 
 class RmtWidgetProvider : AppWidgetProvider() {
@@ -25,19 +23,10 @@ class RmtWidgetProvider : AppWidgetProvider() {
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray
     ) {
-        val pendingResult = goAsync()
-        executor.execute {
-            try {
-                for (appWidgetId in appWidgetIds) {
-                    fetchAndRenderSync(context, appWidgetManager, appWidgetId)
-                }
-            } finally {
-                try {
-                    pendingResult.finish()
-                } catch (_: Exception) {
-                }
-            }
+        for (id in appWidgetIds) {
+            renderWidget(context, appWidgetManager, id, isUpdating = true)
         }
+        WidgetUpdateWorker.enqueueRefresh(context)
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -60,36 +49,27 @@ class RmtWidgetProvider : AppWidgetProvider() {
 
         when (action) {
             ACTION_REFRESH -> {
-                val pendingResult = goAsync()
                 val editor = prefs.edit()
                 for (id in targetIds) editor.putInt("page_$id", 0)
                 editor.apply()
 
-                executor.execute {
-                    try {
-                        for (id in targetIds) {
-                            fetchAndRenderSync(context, manager, id)
-                        }
-                    } finally {
-                        try {
-                            pendingResult.finish()
-                        } catch (_: Exception) {
-                        }
-                    }
+                for (id in targetIds) {
+                    renderWidget(context, manager, id, isUpdating = true)
                 }
+                WidgetUpdateWorker.enqueueRefresh(context)
             }
             ACTION_NEXT_PAGE -> {
                 for (id in targetIds) {
                     val cur = prefs.getInt("page_$id", 0)
                     prefs.edit().putInt("page_$id", cur + 1).apply()
-                    renderFromCacheOrPlaceholder(context, manager, id, isUpdating = false)
+                    renderWidget(context, manager, id, isUpdating = false)
                 }
             }
             ACTION_PREV_PAGE -> {
                 for (id in targetIds) {
                     val cur = prefs.getInt("page_$id", 0)
                     prefs.edit().putInt("page_$id", cur - 1).apply()
-                    renderFromCacheOrPlaceholder(context, manager, id, isUpdating = false)
+                    renderWidget(context, manager, id, isUpdating = false)
                 }
             }
         }
@@ -100,55 +80,58 @@ class RmtWidgetProvider : AppWidgetProvider() {
         const val ACTION_NEXT_PAGE = "ru.rmt.widget.ACTION_NEXT_PAGE"
         const val ACTION_PREV_PAGE = "ru.rmt.widget.ACTION_PREV_PAGE"
         private const val PAGE_SIZE = 3
-        private val executor = Executors.newSingleThreadExecutor()
 
         fun refreshAll(context: Context) {
-            val intent = Intent(context, RmtWidgetProvider::class.java).apply {
-                action = ACTION_REFRESH
+            val manager = AppWidgetManager.getInstance(context)
+            val ids = manager.getAppWidgetIds(ComponentName(context, RmtWidgetProvider::class.java))
+            for (id in ids) {
+                renderWidget(context, manager, id, isUpdating = true)
             }
-            context.sendBroadcast(intent)
-        }
-
-        private fun fetchWidgetFast(group: String): String? {
-            val endpoint = "${WidgetNetworkHelper.BASE_URL}/api/widget?group=${URLEncoder.encode(group, "UTF-8")}"
-            for (attempt in 1..2) {
-                var conn: HttpURLConnection? = null
-                try {
-                    conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                        connectTimeout = 7000
-                        readTimeout = 8000
-                        requestMethod = "GET"
-                        setRequestProperty("Cache-Control", "no-cache")
-                    }
-                    if (conn.responseCode == 200) {
-                        return conn.inputStream.bufferedReader().use { it.readText() }
-                    }
-                } catch (_: Exception) {
-                    if (attempt == 1) {
-                        try {
-                            Thread.sleep(800)
-                        } catch (_: InterruptedException) {
-                        }
-                    }
-                } finally {
-                    conn?.disconnect()
-                }
-            }
-            return null
+            WidgetUpdateWorker.enqueueRefresh(context)
         }
 
         private fun applyTheme(context: Context, views: RemoteViews) {
             val mode = WidgetNetworkHelper.resolveThemeMode(context)
-            val useLight = mode == WidgetNetworkHelper.WidgetThemeMode.SYSTEM && WidgetNetworkHelper.isSystemLight(context)
+            val isLight = WidgetNetworkHelper.isSystemLight(context)
+            val useLight = (mode == WidgetNetworkHelper.WidgetThemeMode.SYSTEM ||
+                mode == WidgetNetworkHelper.WidgetThemeMode.MATERIAL_YOU) && isLight
 
-            when {
-                mode == WidgetNetworkHelper.WidgetThemeMode.GLASS -> {
+            var accentColor = Color.parseColor("#D91E36")
+
+            when (mode) {
+                WidgetNetworkHelper.WidgetThemeMode.GLASS -> {
                     views.setInt(R.id.widget_root, "setBackgroundResource", R.drawable.bg_widget_glass)
                     views.setInt(R.id.right_list_area, "setBackgroundResource", R.drawable.bg_widget_right_panel)
                 }
-                useLight -> {
-                    views.setInt(R.id.widget_root, "setBackgroundResource", R.drawable.bg_widget_light)
-                    views.setInt(R.id.right_list_area, "setBackgroundResource", R.drawable.bg_widget_right_light)
+                WidgetNetworkHelper.WidgetThemeMode.AMOLED -> {
+                    views.setInt(R.id.widget_root, "setBackgroundResource", R.drawable.bg_widget_amoled)
+                    views.setInt(R.id.right_list_area, "setBackgroundResource", R.drawable.bg_widget_amoled_panel)
+                }
+                WidgetNetworkHelper.WidgetThemeMode.CLEAR -> {
+                    views.setInt(R.id.widget_root, "setBackgroundResource", R.drawable.bg_widget_clear)
+                    views.setInt(R.id.right_list_area, "setBackgroundResource", R.drawable.bg_widget_clear_panel)
+                }
+                WidgetNetworkHelper.WidgetThemeMode.MATERIAL_YOU -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        val bgRes = if (isLight) android.R.color.system_neutral1_50 else android.R.color.system_neutral1_900
+                        val panelRes = if (isLight) android.R.color.system_neutral2_100 else android.R.color.system_neutral2_800
+                        val accRes = if (isLight) android.R.color.system_accent1_600 else android.R.color.system_accent1_200
+                        views.setInt(R.id.widget_root, "setBackgroundColor", ContextCompat.getColor(context, bgRes))
+                        views.setInt(R.id.right_list_area, "setBackgroundColor", ContextCompat.getColor(context, panelRes))
+                        accentColor = ContextCompat.getColor(context, accRes)
+                    } else {
+                        views.setInt(R.id.widget_root, "setBackgroundResource", if (isLight) R.drawable.bg_widget_light else R.drawable.bg_widget_material)
+                        views.setInt(R.id.right_list_area, "setBackgroundResource", if (isLight) R.drawable.bg_widget_right_light else R.drawable.bg_widget_material_panel)
+                    }
+                }
+                WidgetNetworkHelper.WidgetThemeMode.SYSTEM -> {
+                    if (useLight) {
+                        views.setInt(R.id.widget_root, "setBackgroundResource", R.drawable.bg_widget_light)
+                        views.setInt(R.id.right_list_area, "setBackgroundResource", R.drawable.bg_widget_right_light)
+                    } else {
+                        views.setInt(R.id.widget_root, "setBackgroundResource", R.drawable.bg_widget_main)
+                        views.setInt(R.id.right_list_area, "setBackgroundResource", R.drawable.bg_widget_right_panel)
+                    }
                 }
                 else -> {
                     views.setInt(R.id.widget_root, "setBackgroundResource", R.drawable.bg_widget_main)
@@ -160,6 +143,7 @@ class RmtWidgetProvider : AppWidgetProvider() {
             val secondaryText = if (useLight) Color.parseColor("#475569") else Color.parseColor("#CBD5E1")
             val mutedText = if (useLight) Color.parseColor("#64748B") else Color.parseColor("#94A3B8")
 
+            views.setTextColor(R.id.tv_status_label, accentColor)
             views.setTextColor(R.id.tv_main_subject, primaryText)
             views.setTextColor(R.id.tv_main_time, primaryText)
             views.setTextColor(R.id.tv_day_label, secondaryText)
@@ -173,36 +157,7 @@ class RmtWidgetProvider : AppWidgetProvider() {
             views.setTextColor(R.id.tv_next3_sub, mutedText)
         }
 
-        private fun fetchAndRenderSync(
-            context: Context,
-            appWidgetManager: AppWidgetManager,
-            appWidgetId: Int
-        ) {
-            val prefs = context.getSharedPreferences(WidgetNetworkHelper.PREFS_NAME, Context.MODE_PRIVATE)
-            val group = prefs.getString("group", "АТ-26") ?: "АТ-26"
-
-            renderFromCacheOrPlaceholder(context, appWidgetManager, appWidgetId, isUpdating = true)
-
-            val body = fetchWidgetFast(group)
-
-            if (body != null) {
-                prefs.edit()
-                    .putString("last_json_$group", body)
-                    .putBoolean("offline_$group", false)
-                    .apply()
-                renderFromJson(context, appWidgetManager, appWidgetId, group, body, isUpdating = false, isOffline = false)
-            } else {
-                prefs.edit().putBoolean("offline_$group", true).apply()
-                val cached = prefs.getString("last_json_$group", null)
-                if (cached != null) {
-                    renderFromJson(context, appWidgetManager, appWidgetId, group, cached, isUpdating = false, isOffline = true)
-                } else {
-                    renderOfflineEmpty(context, appWidgetManager, appWidgetId, group)
-                }
-            }
-        }
-
-        private fun renderFromCacheOrPlaceholder(
+        fun renderWidget(
             context: Context,
             appWidgetManager: AppWidgetManager,
             appWidgetId: Int,
@@ -214,7 +169,7 @@ class RmtWidgetProvider : AppWidgetProvider() {
             val isOffline = prefs.getBoolean("offline_$group", false)
 
             if (cached != null) {
-                renderFromJson(context, appWidgetManager, appWidgetId, group, cached, isUpdating = isUpdating, isOffline = isOffline)
+                renderFromJson(context, appWidgetManager, appWidgetId, group, cached, isUpdating, isOffline)
             } else {
                 val views = RemoteViews(context.packageName, R.layout.widget_rmt)
                 applyTheme(context, views)
@@ -234,31 +189,6 @@ class RmtWidgetProvider : AppWidgetProvider() {
                 bindClicks(context, views, appWidgetId)
                 appWidgetManager.updateAppWidget(appWidgetId, views)
             }
-        }
-
-        private fun renderOfflineEmpty(
-            context: Context,
-            appWidgetManager: AppWidgetManager,
-            appWidgetId: Int,
-            group: String
-        ) {
-            val views = RemoteViews(context.packageName, R.layout.widget_rmt)
-            applyTheme(context, views)
-            views.setTextViewText(R.id.tv_group_badge, group)
-            views.setTextViewText(R.id.tv_status_label, "ОФФЛАЙН • ТАПНИ")
-            views.setTextViewText(R.id.tv_main_subject, "Сервер не ответил")
-            views.setTextViewText(R.id.tv_main_cab, "Нажми слева для повтора")
-            views.setTextViewText(R.id.tv_main_time, "— : —")
-            views.setTextViewText(R.id.tv_day_label, "Проверь интернет")
-            views.setTextViewText(R.id.tv_dots, "●")
-            views.setTextViewText(R.id.tv_next1_title, "— Нет данных")
-            views.setTextViewText(R.id.tv_next1_sub, "")
-            views.setTextViewText(R.id.tv_next2_title, "")
-            views.setTextViewText(R.id.tv_next2_sub, "")
-            views.setTextViewText(R.id.tv_next3_title, "")
-            views.setTextViewText(R.id.tv_next3_sub, "")
-            bindClicks(context, views, appWidgetId)
-            appWidgetManager.updateAppWidget(appWidgetId, views)
         }
 
         private fun renderFromJson(

@@ -55,15 +55,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: RMT_Widget.apk
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Publish Latest Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: latest
-          name: RMT Widget (Latest)
-          files: RMT_Widget.apk
-          make_latest: true
+          generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

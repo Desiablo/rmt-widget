@@ -21,9 +21,21 @@ class ScheduleCheckWorker(
 
     override fun doWork(): Result {
         val prefs = applicationContext.getSharedPreferences(WidgetNetworkHelper.PREFS_NAME, Context.MODE_PRIVATE)
+        val group = prefs.getString("group", "АТ-26") ?: "АТ-26"
+
+        // Обновляем данные для виджетов в фоне даже если пуши выключены
+        val widgetBody = WidgetNetworkHelper.fetchWidgetJsonWithRetry(group)
+        if (widgetBody != null) {
+            prefs.edit()
+                .putString("last_json_$group", widgetBody)
+                .putBoolean("offline_$group", false)
+                .apply()
+            RmtWidgetProvider.refreshAll(applicationContext)
+            RmtMiniWidgetProvider.refreshAll(applicationContext)
+        }
+
         if (!prefs.getBoolean("bg_notify_enabled", true)) return Result.success()
 
-        val group = prefs.getString("group", "АТ-26") ?: "АТ-26"
         val freshJsonStr = WidgetNetworkHelper.fetchAppDataJsonWithRetry(group) ?: return Result.retry()
 
         try {
@@ -45,9 +57,6 @@ class ScheduleCheckWorker(
                 .putString("bg_fingerprint_$group", newFingerprint)
                 .putString("cached_app_data_$group", freshJsonStr)
                 .apply()
-
-            RmtWidgetProvider.refreshAll(applicationContext)
-            RmtMiniWidgetProvider.refreshAll(applicationContext)
 
             if (oldFingerprint != null && oldFingerprint != newFingerprint) {
                 val hasRepl = (todayObj?.optBoolean("hasReplacements") == true) ||
