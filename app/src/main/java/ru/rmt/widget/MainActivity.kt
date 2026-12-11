@@ -836,10 +836,8 @@ class MainActivity : AppCompatActivity() {
             setTypeface(null, Typeface.BOLD)
         })
         lunchCard.addView(TextView(this).apply {
-            text = "• 1 поток (10:40 – 11:00): СЛ-26-1/2, М-26-1/2, РМ-26, РА-26-1/2, АТ-26, Э-26
-" +
-                "• 2 поток (11:00 – 11:20): СЛ-25-1/2, М-25-1/2, РМ-25, РА-25, АТ-25, Э-25
-" +
+            text = "• 1 поток (10:40 – 11:00): СЛ-26-1/2, М-26-1/2, РМ-26, РА-26-1/2, АТ-26, Э-26\n• 2 поток (11:00 – 11:20): СЛ-25-1/2, М-25-1/2, РМ-25, РА-25, АТ-25, Э-25\n• 3 поток (12:05 – 12:25): СЛ-24-1/2, РА-24, АТ-24-1/2" +
+                "• 2 поток (11:00 – 11:20): СЛ-25-1/2, М-25-1/2, РМ-25, РА-25, АТ-25, Э-25" +
                 "• 3 поток (12:05 – 12:25): СЛ-24-1/2, РА-24, АТ-24-1/2"
             setTextColor(Color.parseColor("#CBD5E1"))
             textSize = 12f
@@ -969,8 +967,7 @@ class MainActivity : AppCompatActivity() {
             setTypeface(null, Typeface.BOLD)
         })
         absCard.addView(TextView(this).apply {
-            text = "Уважительные (справка): $excHours ч  •  Неуважительные: $unexcHours ч
-Всего пропущено: ${excHours + unexcHours} ч"
+            text = "Уважительные (справка): $excHours ч  •  Неуважительные: $unexcHours ч\nВсего пропущено: ${excHours + unexcHours} ч"
             setTextColor(if (unexcHours >= 20) Color.parseColor("#FCA5A5") else Color.parseColor("#CBD5E1"))
             textSize = 12.5f
             setPadding(0, dp(4), 0, dp(8))
@@ -1351,7 +1348,7 @@ class MainActivity : AppCompatActivity() {
         val cleaned = raw.lowercase(Locale.US)
             .removePrefix("v")
             .trim()
-            .replace(Regex("\s+"), "-")
+            .replace(Regex("\\s+"), "-")
         val numericPart = cleaned.substringBefore("-")
         val suffix = cleaned.substringAfter("-", "")
         val nums = numericPart.split(".").map { it.toIntOrNull() ?: 0 }
