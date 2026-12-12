@@ -22,24 +22,64 @@ class ScheduleCheckWorker(
     override fun doWork(): Result {
         val prefs = applicationContext.getSharedPreferences(WidgetNetworkHelper.PREFS_NAME, Context.MODE_PRIVATE)
         val group = prefs.getString("group", "АТ-26") ?: "АТ-26"
+        val isTeacher = prefs.getString("user_role", "student") == "teacher"
 
-        // Обновляем данные для виджетов в фоне даже если пуши выключены
         val widgetBody = WidgetNetworkHelper.fetchWidgetJsonWithRetry(group)
         if (widgetBody != null) {
             prefs.edit()
                 .putString("last_json_$group", widgetBody)
                 .putBoolean("offline_$group", false)
                 .apply()
-            RmtWidgetProvider.refreshAll(applicationContext)
-            RmtMiniWidgetProvider.refreshAll(applicationContext)
+        } else {
+            prefs.edit()
+                .putBoolean("offline_$group", true)
+                .apply()
         }
 
-        if (!prefs.getBoolean("bg_notify_enabled", true)) return Result.success()
+        val freshJsonStr = WidgetNetworkHelper.fetchAppDataJsonWithRetry(group)
+        if (freshJsonStr != null) {
+            prefs.edit()
+                .putString("cached_app_data_$group", freshJsonStr)
+                .putBoolean("offline_$group", false)
+                .apply()
+        }
 
-        val freshJsonStr = WidgetNetworkHelper.fetchAppDataJsonWithRetry(group) ?: return Result.retry()
+        RmtWidgetProvider.refreshAll(applicationContext)
+        RmtMiniWidgetProvider.refreshAll(applicationContext)
+
+        if (!prefs.getBoolean("bg_notify_enabled", true)) return Result.success()
+        if (freshJsonStr == null) {
+            return if (widgetBody != null) Result.success() else Result.retry()
+        }
 
         try {
             val freshObj = JSONObject(freshJsonStr)
+
+            if (isTeacher) {
+                val teacher = RmtStaticData.findTeacherByNameOrSurname(prefs.getString("selected_teacher", null))
+                    ?: RmtStaticData.TEACHERS.firstOrNull()
+                if (teacher != null) {
+                    val todayLessons = RmtStaticData.collectTeacherLessonsForDay(freshObj, teacher.surname, "today")
+                    val tomorrowLessons = RmtStaticData.collectTeacherLessonsForDay(freshObj, teacher.surname, "tomorrow")
+                    val teacherFp = buildString {
+                        append(teacher.surname).append("|")
+                        todayLessons.forEach { append(it.toString()).append(";") }
+                        append("||")
+                        tomorrowLessons.forEach { append(it.toString()).append(";") }
+                    }
+                    val oldTeacherFp = prefs.getString("bg_teacher_fp_${teacher.surname}", null)
+                    prefs.edit().putString("bg_teacher_fp_${teacher.surname}", teacherFp).apply()
+
+                    if (oldTeacherFp != null && oldTeacherFp != teacherFp) {
+                        sendNotification(
+                            "📅 Изменилось расписание (${teacher.shortName})",
+                            "Обновились пары, группы или кабинеты. Нажми, чтобы открыть."
+                        )
+                    }
+                    return Result.success()
+                }
+            }
+
             val todayObj = freshObj.optJSONObject("today")
             val tomorrowObj = freshObj.optJSONObject("tomorrow")
 
@@ -55,7 +95,6 @@ class ScheduleCheckWorker(
             val oldFingerprint = prefs.getString("bg_fingerprint_$group", null)
             prefs.edit()
                 .putString("bg_fingerprint_$group", newFingerprint)
-                .putString("cached_app_data_$group", freshJsonStr)
                 .apply()
 
             if (oldFingerprint != null && oldFingerprint != newFingerprint) {

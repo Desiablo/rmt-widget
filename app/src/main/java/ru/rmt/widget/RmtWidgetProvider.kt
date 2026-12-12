@@ -14,6 +14,7 @@ import android.widget.RemoteViews
 import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Calendar
 import kotlin.math.ceil
 
 class RmtWidgetProvider : AppWidgetProvider() {
@@ -99,6 +100,11 @@ class RmtWidgetProvider : AppWidgetProvider() {
             var accentColor = Color.parseColor("#D91E36")
 
             when (mode) {
+                WidgetNetworkHelper.WidgetThemeMode.LIQUID_GLASS -> {
+                    views.setInt(R.id.widget_root, "setBackgroundResource", R.drawable.bg_widget_liquid_glass)
+                    views.setInt(R.id.right_list_area, "setBackgroundResource", R.drawable.bg_widget_liquid_glass_panel)
+                    accentColor = Color.parseColor("#60A5FA")
+                }
                 WidgetNetworkHelper.WidgetThemeMode.GLASS -> {
                     views.setInt(R.id.widget_root, "setBackgroundResource", R.drawable.bg_widget_glass)
                     views.setInt(R.id.right_list_area, "setBackgroundResource", R.drawable.bg_widget_right_panel)
@@ -157,6 +163,92 @@ class RmtWidgetProvider : AppWidgetProvider() {
             views.setTextColor(R.id.tv_next3_sub, mutedText)
         }
 
+        fun buildTeacherWidgetPayload(context: Context, group: String): JSONObject? {
+            val prefs = context.getSharedPreferences(WidgetNetworkHelper.PREFS_NAME, Context.MODE_PRIVATE)
+            if (prefs.getString("user_role", "student") != "teacher") return null
+            val teacher = RmtStaticData.findTeacherByNameOrSurname(prefs.getString("selected_teacher", null))
+                ?: RmtStaticData.TEACHERS.firstOrNull() ?: return null
+
+            val appDataStr = prefs.getString("cached_app_data_$group", null) ?: return null
+            val appData = try { JSONObject(appDataStr) } catch (_: Exception) { return null }
+            val lessons = RmtStaticData.collectTeacherLessonsForDay(appData, teacher.surname, "today")
+
+            val cal = Calendar.getInstance()
+            val nowMin = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+            var activeIdx = -1
+            var nextIdx = -1
+
+            for (i in lessons.indices) {
+                val item = lessons[i]
+                val s = parseMins(item.optString("timeStart", ""))
+                val e = parseMins(item.optString("timeEnd", ""))
+                if (s != null && e != null) {
+                    if (nowMin in s until e && activeIdx == -1) activeIdx = i
+                    else if (nowMin < s && nextIdx == -1) nextIdx = i
+                }
+            }
+
+            val focusIdx = when {
+                activeIdx != -1 -> activeIdx
+                nextIdx != -1 -> nextIdx
+                lessons.isNotEmpty() -> 0
+                else -> -1
+            }
+
+            val statusLabel = when {
+                focusIdx == -1 -> "ОКОН НЕТ"
+                activeIdx == focusIdx -> "ИДЁТ ПАРА"
+                else -> "СЛЕДУЮЩАЯ ПАРА"
+            }
+
+            val mainItem = if (focusIdx != -1) lessons[focusIdx] else null
+            val mainSubject = mainItem?.optString("title", "Пар нет") ?: "Пар нет"
+            val mainCab = mainItem?.optString("cab", "")?.takeIf { it.isNotEmpty() } ?: teacher.shortName
+            val mainTime = mainItem?.let {
+                val ts = it.optString("timeStart", "")
+                val te = it.optString("timeEnd", "")
+                if (ts.isNotEmpty() && te.isNotEmpty()) "$ts – $te" else "— : —"
+            } ?: "— : —"
+
+            val nextListArr = JSONArray()
+            for (i in lessons.indices) {
+                if (i == focusIdx) continue
+                val it = lessons[i]
+                val num = it.optInt("num", 0)
+                val ts = it.optString("timeStart", "")
+                val te = it.optString("timeEnd", "")
+                val cab = it.optString("cab", "")
+                val subLine = buildList {
+                    if (num > 0) add("$num пара")
+                    if (ts.isNotEmpty() && te.isNotEmpty()) add("$ts–$te")
+                    if (cab.isNotEmpty()) add(cab)
+                }.joinToString(" • ")
+
+                nextListArr.put(
+                    JSONObject()
+                        .put("title", it.optString("title", ""))
+                        .put("sub", subLine)
+                )
+            }
+
+            return JSONObject()
+                .put("statusLabel", statusLabel)
+                .put("group", teacher.shortName)
+                .put("mainSubject", mainSubject)
+                .put("mainCab", mainCab)
+                .put("mainTime", mainTime)
+                .put("dayLabel", "Преподаватель • ${teacher.surname}")
+                .put("nextList", nextListArr)
+        }
+
+        private fun parseMins(hhmm: String): Int? {
+            val parts = hhmm.split(":")
+            if (parts.size != 2) return null
+            val h = parts[0].toIntOrNull() ?: return null
+            val m = parts[1].toIntOrNull() ?: return null
+            return h * 60 + m
+        }
+
         fun renderWidget(
             context: Context,
             appWidgetManager: AppWidgetManager,
@@ -165,8 +257,9 @@ class RmtWidgetProvider : AppWidgetProvider() {
         ) {
             val prefs = context.getSharedPreferences(WidgetNetworkHelper.PREFS_NAME, Context.MODE_PRIVATE)
             val group = prefs.getString("group", "АТ-26") ?: "АТ-26"
-            val cached = prefs.getString("last_json_$group", null)
-            val isOffline = prefs.getBoolean("offline_$group", false)
+            val teacherPayload = buildTeacherWidgetPayload(context, group)
+            val cached = teacherPayload?.toString() ?: prefs.getString("last_json_$group", null)
+            val isOffline = if (teacherPayload != null) false else prefs.getBoolean("offline_$group", false)
 
             if (cached != null) {
                 renderFromJson(context, appWidgetManager, appWidgetId, group, cached, isUpdating, isOffline)

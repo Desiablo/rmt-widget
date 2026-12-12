@@ -19,6 +19,7 @@ class WidgetUpdateWorker(
     override fun doWork(): Result {
         val prefs = applicationContext.getSharedPreferences(WidgetNetworkHelper.PREFS_NAME, Context.MODE_PRIVATE)
         val group = prefs.getString("group", "АТ-26") ?: "АТ-26"
+        val isTeacher = prefs.getString("user_role", "student") == "teacher"
 
         val body = WidgetNetworkHelper.fetchWidgetJsonWithRetry(group)
         if (body != null) {
@@ -30,6 +31,16 @@ class WidgetUpdateWorker(
             prefs.edit()
                 .putBoolean("offline_$group", true)
                 .apply()
+        }
+
+        if (isTeacher) {
+            val appDataStr = WidgetNetworkHelper.fetchAppDataJsonWithRetry(group)
+            if (appDataStr != null) {
+                prefs.edit()
+                    .putString("cached_app_data_$group", appDataStr)
+                    .putBoolean("offline_$group", false)
+                    .apply()
+            }
         }
 
         val manager = AppWidgetManager.getInstance(applicationContext)

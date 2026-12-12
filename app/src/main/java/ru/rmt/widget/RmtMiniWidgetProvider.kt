@@ -58,6 +58,10 @@ class RmtMiniWidgetProvider : AppWidgetProvider() {
             var accentColor = Color.parseColor("#D91E36")
 
             when (mode) {
+                WidgetNetworkHelper.WidgetThemeMode.LIQUID_GLASS -> {
+                    views.setInt(R.id.mini_widget_root, "setBackgroundResource", R.drawable.bg_widget_liquid_glass)
+                    accentColor = Color.parseColor("#60A5FA")
+                }
                 WidgetNetworkHelper.WidgetThemeMode.GLASS -> {
                     views.setInt(R.id.mini_widget_root, "setBackgroundResource", R.drawable.bg_widget_glass)
                 }
@@ -102,8 +106,9 @@ class RmtMiniWidgetProvider : AppWidgetProvider() {
         ) {
             val prefs = context.getSharedPreferences(WidgetNetworkHelper.PREFS_NAME, Context.MODE_PRIVATE)
             val group = prefs.getString("group", "АТ-26") ?: "АТ-26"
-            val body = prefs.getString("last_json_$group", null)
-            val isOffline = prefs.getBoolean("offline_$group", false)
+            val teacherPayload = RmtWidgetProvider.buildTeacherWidgetPayload(context, group)
+            val body = teacherPayload?.toString() ?: prefs.getString("last_json_$group", null)
+            val isOffline = if (teacherPayload != null) false else prefs.getBoolean("offline_$group", false)
 
             val views = RemoteViews(context.packageName, R.layout.widget_rmt_mini)
             applyMiniTheme(context, views)
@@ -115,7 +120,8 @@ class RmtMiniWidgetProvider : AppWidgetProvider() {
                     isOffline -> "ОФФЛАЙН"
                     else -> json.optString("statusLabel", "ПАРА")
                 }
-                views.setTextViewText(R.id.tv_mini_status, "$st • $group")
+                val badge = json.optString("group", group)
+                views.setTextViewText(R.id.tv_mini_status, "$st • $badge")
                 views.setTextViewText(R.id.tv_mini_cab, json.optString("mainCab", "РМТ"))
                 views.setTextViewText(R.id.tv_mini_subject, json.optString("mainSubject", "Пар нет"))
                 val time = json.optString("mainTime", "— : —")

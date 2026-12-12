@@ -50,7 +50,7 @@ object WidgetNetworkHelper {
     }
 
     enum class WidgetThemeMode {
-        RMT_DARK, SYSTEM, GLASS, AMOLED, CLEAR, MATERIAL_YOU
+        RMT_DARK, SYSTEM, GLASS, LIQUID_GLASS, AMOLED, CLEAR, MATERIAL_YOU
     }
 
     fun resolveThemeMode(context: Context): WidgetThemeMode {
@@ -58,6 +58,7 @@ object WidgetNetworkHelper {
         return when (prefs.getString("widget_theme", "rmt_dark")) {
             "system" -> WidgetThemeMode.SYSTEM
             "glass" -> WidgetThemeMode.GLASS
+            "liquid_glass" -> WidgetThemeMode.LIQUID_GLASS
             "amoled" -> WidgetThemeMode.AMOLED
             "clear" -> WidgetThemeMode.CLEAR
             "material_you" -> WidgetThemeMode.MATERIAL_YOU

@@ -1,10 +1,24 @@
 package ru.rmt.widget
 
+import org.json.JSONObject
+
 data class TeacherInfo(
     val fullName: String,
     val shortName: String,
     val role: String,
     val subjects: String
+) {
+    val surname: String
+        get() = fullName.split(" ").firstOrNull()?.trim().orEmpty()
+}
+
+data class ExamEntry(
+    val subject: String,
+    val groupOrTeacher: String,
+    val dateStr: String,
+    val timeStr: String,
+    val cab: String,
+    val kind: String
 )
 
 object RmtStaticData {
@@ -73,4 +87,74 @@ object RmtStaticData {
         Triple("3 пара", "10:50 – 12:00", "Перемена 10 мин"),
         Triple("4 пара", "12:10 – 13:20", "Окончание субботы")
     )
+
+    fun findTeacherByNameOrSurname(query: String?): TeacherInfo? {
+        val norm = query?.trim()?.lowercase().orEmpty()
+        if (norm.isEmpty()) return null
+        return TEACHERS.firstOrNull { it.fullName.lowercase() == norm || it.shortName.lowercase() == norm }
+            ?: TEACHERS.firstOrNull { it.surname.lowercase() == norm }
+            ?: TEACHERS.firstOrNull { it.fullName.lowercase().contains(norm) }
+    }
+
+    fun collectTeacherLessonsForDay(
+        appData: JSONObject?,
+        teacherSurname: String,
+        dayKey: String = "today"
+    ): List<JSONObject> {
+        val cleanSurname = teacherSurname.trim().lowercase()
+        if (appData == null || cleanSurname.length < 3) return emptyList()
+
+        val sourceObj = if (dayKey == "tomorrow") {
+            appData.optJSONObject("allGroupsTomorrow") ?: appData.optJSONObject("allGroupsToday")
+        } else {
+            appData.optJSONObject("allGroupsToday") ?: appData.optJSONObject("allGroupsTomorrow")
+        } ?: return emptyList()
+
+        val result = mutableListOf<JSONObject>()
+        val keys = sourceObj.keys()
+        while (keys.hasNext()) {
+            val grpName = keys.next()
+            val arr = sourceObj.optJSONArray(grpName) ?: continue
+            for (i in 0 until arr.length()) {
+                val lesson = arr.optJSONObject(i) ?: continue
+                val raw = lesson.optString("raw", "").lowercase()
+                val title = lesson.optString("title", "").lowercase()
+                if (raw.contains(cleanSurname) || title.contains(cleanSurname)) {
+                    val copy = JSONObject(lesson.toString())
+                    val existingTitle = copy.optString("title", "")
+                    if (!existingTitle.startsWith("$grpName •")) {
+                        copy.put("title", if (existingTitle.isNotEmpty()) "$grpName • $existingTitle" else grpName)
+                    }
+                    copy.put("groupName", grpName)
+                    result.add(copy)
+                }
+            }
+        }
+
+        return result.sortedWith(
+            compareBy<JSONObject> { it.optInt("num", 99) }
+                .thenBy { it.optString("timeStart", "99:99") }
+                .thenBy { it.optString("groupName", "") }
+        )
+    }
+
+    fun parseExamsFromAppData(appData: JSONObject?, groupFilter: String? = null): List<ExamEntry> {
+        if (appData == null) return emptyList()
+        val array = appData.optJSONArray("exams") ?: return emptyList()
+        val out = mutableListOf<ExamEntry>()
+        for (i in 0 until array.length()) {
+            val obj = array.optJSONObject(i) ?: continue
+            val grp = obj.optString("group", obj.optString("groupOrTeacher", "")).trim()
+            if (!groupFilter.isNullOrBlank() && grp.isNotEmpty() && !grp.equals(groupFilter, ignoreCase = true)) {
+                continue
+            }
+            val subject = obj.optString("subject", obj.optString("title", "Экзамен / консультация")).trim()
+            val dateStr = obj.optString("dateStr", obj.optString("date", "")).trim()
+            val timeStr = obj.optString("time", obj.optString("timeStart", "")).trim()
+            val cab = obj.optString("cab", obj.optString("room", "")).trim()
+            val kind = obj.optString("kind", obj.optString("type", "Экзамен")).trim()
+            out.add(ExamEntry(subject, grp, dateStr, timeStr, cab, kind))
+        }
+        return out
+    }
 }

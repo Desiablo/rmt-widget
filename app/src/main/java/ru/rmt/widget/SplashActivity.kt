@@ -20,6 +20,7 @@ class SplashActivity : AppCompatActivity() {
     private val handler = Handler(Looper.getMainLooper())
     private var navigated = false
     private lateinit var rootLayout: FrameLayout
+    private var videoView: VideoView? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -32,10 +33,9 @@ class SplashActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
-            setOnClickListener { navigateToMain(immediate = true) }
         }
 
-        val videoView = VideoView(this).apply {
+        val vv = VideoView(this).apply {
             isClickable = false
             isFocusable = false
             layoutParams = FrameLayout.LayoutParams(
@@ -43,13 +43,8 @@ class SplashActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 Gravity.CENTER
             )
-            setOnTouchListener { _, event ->
-                if (event.action == MotionEvent.ACTION_DOWN) {
-                    navigateToMain(immediate = true)
-                }
-                true
-            }
         }
+        videoView = vv
 
         val skipHint = TextView(this).apply {
             text = "Нажми, чтобы пропустить"
@@ -63,7 +58,7 @@ class SplashActivity : AppCompatActivity() {
             )
         }
 
-        rootLayout.addView(videoView)
+        rootLayout.addView(vv)
         rootLayout.addView(skipHint)
         setContentView(rootLayout)
 
@@ -77,18 +72,18 @@ class SplashActivity : AppCompatActivity() {
 
         try {
             val videoUri = Uri.parse("android.resource://$packageName/$resId")
-            videoView.setVideoURI(videoUri)
-            videoView.setOnPreparedListener { mp ->
+            vv.setVideoURI(videoUri)
+            vv.setOnPreparedListener { mp ->
                 mp.setVolume(0f, 0f)
                 mp.setVideoScalingMode(MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT)
-                videoView.start()
+                vv.start()
                 handler.postDelayed({ navigateToMain(immediate = false) }, 3900L)
             }
-            videoView.setOnErrorListener { _, _, _ ->
+            vv.setOnErrorListener { _, _, _ ->
                 navigateToMain(immediate = true)
                 true
             }
-            videoView.setOnCompletionListener {
+            vv.setOnCompletionListener {
                 navigateToMain(immediate = false)
             }
         } catch (_: Exception) {
@@ -129,6 +124,10 @@ class SplashActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        try {
+            videoView?.stopPlayback()
+        } catch (_: Exception) {
+        }
         super.onDestroy()
     }
 }

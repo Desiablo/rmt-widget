@@ -57,6 +57,7 @@ class MainActivity : AppCompatActivity() {
     private var userManuallyPickedDay = false
     private lateinit var contentContainer: LinearLayout
     private lateinit var navButtons: List<TextView>
+    private lateinit var profileBar: LinearLayout
     private lateinit var groupChipsRow: LinearLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -124,6 +125,13 @@ class MainActivity : AppCompatActivity() {
         topBar.addView(refreshTopBtn)
         root.addView(topBar)
 
+        profileBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(18), dp(2), dp(18), dp(6))
+        }
+        root.addView(profileBar)
+
         val chipsScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             layoutParams = LinearLayout.LayoutParams(
@@ -157,17 +165,17 @@ class MainActivity : AppCompatActivity() {
         val bottomBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(Color.parseColor("#121520"))
-            setPadding(dp(6), dp(8), dp(6), dp(10))
+            setPadding(dp(4), dp(8), dp(4), dp(10))
         }
 
-        val tabTitles = listOf("📅 Пары", "🔔 Звонки", "👨‍🏫 Преподы", "🛠 Учёба", "⚙️ Виджет")
+        val tabTitles = listOf("📅 Пары", "📝 Экзамены", "🔔 Звонки", "👨‍🏫 Преподы", "🛠 Учёба", "⚙️ Виджет")
         navButtons = tabTitles.mapIndexed { idx, label ->
             TextView(this).apply {
                 text = label
                 gravity = Gravity.CENTER
-                textSize = 11.5f
+                textSize = 10.5f
                 setTypeface(null, Typeface.BOLD)
-                setPadding(dp(4), dp(8), dp(4), dp(8))
+                setPadding(dp(2), dp(8), dp(2), dp(8))
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 setOnClickListener {
                     currentTab = idx
@@ -191,10 +199,106 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        rebuildProfileBar()
         rebuildGroupChips()
         updateNavHighlight()
         renderCurrentTab()
         fetchAppData(forceToast = false)
+    }
+
+    private fun isTeacherMode(): Boolean {
+        return prefs.getString("user_role", "student") == "teacher"
+    }
+
+    private fun setTeacherMode(enabled: Boolean) {
+        prefs.edit().putString("user_role", if (enabled) "teacher" else "student").apply()
+        if (enabled && getSelectedTeacher() == null) {
+            val first = RmtStaticData.TEACHERS.firstOrNull()
+            if (first != null) {
+                prefs.edit().putString("selected_teacher", first.fullName).apply()
+            }
+        }
+        rebuildProfileBar()
+        rebuildGroupChips()
+        renderCurrentTab()
+        RmtWidgetProvider.refreshAll(this)
+        RmtMiniWidgetProvider.refreshAll(this)
+    }
+
+    private fun getSelectedTeacher(): TeacherInfo? {
+        val savedName = prefs.getString("selected_teacher", null)
+        return RmtStaticData.findTeacherByNameOrSurname(savedName)
+    }
+
+    private fun setSelectedTeacher(teacher: TeacherInfo) {
+        prefs.edit()
+            .putString("user_role", "teacher")
+            .putString("selected_teacher", teacher.fullName)
+            .apply()
+        rebuildProfileBar()
+        rebuildGroupChips()
+        renderCurrentTab()
+        RmtWidgetProvider.refreshAll(this)
+        RmtMiniWidgetProvider.refreshAll(this)
+    }
+
+    private fun showTeacherPickerDialog() {
+        val names = RmtStaticData.TEACHERS.map { "${it.shortName} • ${it.role}" }.toTypedArray()
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Выбери преподавателя")
+            .setItems(names) { _, which ->
+                setSelectedTeacher(RmtStaticData.TEACHERS[which])
+            }
+            .show()
+    }
+
+    private fun rebuildProfileBar() {
+        profileBar.removeAllViews()
+        val teacherMode = isTeacherMode()
+
+        val studentChip = TextView(this).apply {
+            text = "🎓 Студент"
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(if (!teacherMode) Color.WHITE else Color.parseColor("#94A3B8"))
+            setPadding(dp(11), dp(5), dp(11), dp(5))
+            background = if (!teacherMode) makeRoundRect("#D91E36", 10) else makeRoundRect("#151822", 10, "#262B3D")
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(8) }
+            setOnClickListener {
+                if (teacherMode) setTeacherMode(false)
+            }
+        }
+
+        val teacherChip = TextView(this).apply {
+            val activeTeacher = getSelectedTeacher()
+            val label = if (teacherMode && activeTeacher != null) {
+                "👨‍🏫 ${activeTeacher.shortName}"
+            } else {
+                "👨‍🏫 Преподаватель"
+            }
+            text = label
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(if (teacherMode) Color.WHITE else Color.parseColor("#94A3B8"))
+            setPadding(dp(11), dp(5), dp(11), dp(5))
+            background = if (teacherMode) makeRoundRect("#2563EB", 10) else makeRoundRect("#151822", 10, "#262B3D")
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            setOnClickListener {
+                if (!teacherMode) {
+                    setTeacherMode(true)
+                }
+                showTeacherPickerDialog()
+            }
+        }
+
+        profileBar.addView(studentChip)
+        profileBar.addView(teacherChip)
     }
 
     private fun maybeAutoSelectTomorrow() {
@@ -392,20 +496,25 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun fetchAppData(forceToast: Boolean) {
-        val group = getActiveGroup()
+        val targetGroup = getActiveGroup()
         executor.execute {
-            val jsonStr = WidgetNetworkHelper.fetchAppDataJsonWithRetry(group)
+            val jsonStr = WidgetNetworkHelper.fetchAppDataJsonWithRetry(targetGroup)
             runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
                 if (jsonStr != null) {
-                    prefs.edit().putString("cached_app_data_$group", jsonStr).apply()
-                    try {
-                        appDataJson = JSONObject(jsonStr)
-                        maybeAutoSelectTomorrow()
-                        if (currentTab == 0 || currentTab == 2) renderCurrentTab()
-                        if (forceToast) Toast.makeText(this, "Расписание обновлено", Toast.LENGTH_SHORT).show()
-                    } catch (_: Exception) {
+                    prefs.edit().putString("cached_app_data_$targetGroup", jsonStr).apply()
+                    if (targetGroup == getActiveGroup()) {
+                        try {
+                            appDataJson = JSONObject(jsonStr)
+                            maybeAutoSelectTomorrow()
+                            if (currentTab == 0 || currentTab == 1 || currentTab == 3) renderCurrentTab()
+                            RmtWidgetProvider.refreshAll(this)
+                            RmtMiniWidgetProvider.refreshAll(this)
+                            if (forceToast) Toast.makeText(this, "Расписание обновлено", Toast.LENGTH_SHORT).show()
+                        } catch (_: Exception) {
+                        }
                     }
-                } else if (forceToast) {
+                } else if (forceToast && targetGroup == getActiveGroup()) {
                     Toast.makeText(this, "Сервер пока спит или нет сети", Toast.LENGTH_SHORT).show()
                 }
             }
@@ -416,15 +525,18 @@ class MainActivity : AppCompatActivity() {
         contentContainer.removeAllViews()
         when (currentTab) {
             0 -> renderScheduleTab()
-            1 -> renderBellsTab()
-            2 -> renderTeachersTab()
-            3 -> renderToolsTab()
-            4 -> renderSettingsTab()
+            1 -> renderExamsTab()
+            2 -> renderBellsTab()
+            3 -> renderTeachersTab()
+            4 -> renderToolsTab()
+            5 -> renderSettingsTab()
         }
     }
 
     private fun renderScheduleTab() {
         val group = getActiveGroup()
+        val teacherMode = isTeacherMode()
+        val activeTeacher = getSelectedTeacher()
 
         val countdownCard = makeCard("#1A1320", "#44D91E36")
         val (cdTitle, cdSub) = computeSemesterCountdown()
@@ -487,8 +599,13 @@ class MainActivity : AppCompatActivity() {
         contentContainer.addView(dayToggleRow)
 
         val dayKey = if (selectedDayTab == 0) "today" else "tomorrow"
-        val dayObj = appDataJson?.optJSONObject(dayKey)
 
+        if (teacherMode && activeTeacher != null) {
+            renderTeacherScheduleForDay(activeTeacher, group, dayKey)
+            return
+        }
+
+        val dayObj = appDataJson?.optJSONObject(dayKey)
         if (dayObj == null) {
             val loadingCard = makeCard()
             loadingCard.addView(TextView(this).apply {
@@ -605,6 +722,71 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
+        renderLessonCards(lessons, isToday = selectedDayTab == 0)
+    }
+
+    private fun renderTeacherScheduleForDay(teacher: TeacherInfo, fallbackGroup: String, dayKey: String) {
+        val dayObj = appDataJson?.optJSONObject(dayKey)
+        val dateLabel = dayObj?.optString("dateStr")?.takeIf { it.isNotEmpty() }
+            ?: if (dayKey == "today") "Сегодня" else "Завтра"
+
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(10) }
+        }
+        headerRow.addView(TextView(this).apply {
+            text = "👨‍🏫 ${teacher.shortName} • $dateLabel"
+            setTextColor(Color.WHITE)
+            textSize = 15f
+            setTypeface(null, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        headerRow.addView(TextView(this).apply {
+            text = "Сменить"
+            setTextColor(Color.parseColor("#93C5FD"))
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(dp(8), dp(3), dp(8), dp(3))
+            background = makeRoundRect("#172554", 8, "#2563EB")
+            setOnClickListener { showTeacherPickerDialog() }
+        })
+        contentContainer.addView(headerRow)
+
+        val found = RmtStaticData.collectTeacherLessonsForDay(appDataJson, teacher.surname, dayKey)
+        if (found.isEmpty()) {
+            val emptyCard = makeCard()
+            emptyCard.addView(TextView(this).apply {
+                val hasAllGroups = appDataJson?.optJSONObject("allGroupsToday") != null ||
+                    appDataJson?.optJSONObject("allGroupsTomorrow") != null
+                text = if (hasAllGroups) {
+                    "✨ По фамилии ${teacher.surname} пар на этот день не найдено"
+                } else {
+                    "⏳ Нет данных по всем группам ($fallbackGroup) для сборки пар преподавателя"
+                }
+                setTextColor(Color.WHITE)
+                textSize = 14f
+                setTypeface(null, Typeface.BOLD)
+            })
+            emptyCard.addView(TextView(this).apply {
+                text = "Нажми «↻ Обновить», чтобы подтянуть свежие данные с сервера."
+                setTextColor(Color.parseColor("#94A3B8"))
+                textSize = 12f
+                setPadding(0, dp(4), 0, 0)
+            })
+            contentContainer.addView(emptyCard)
+            return
+        }
+
+        val arr = JSONArray()
+        found.forEach { arr.put(it) }
+        renderLessonCards(arr, isToday = dayKey == "today")
+    }
+
+    private fun renderLessonCards(lessons: JSONArray, isToday: Boolean) {
         val nowMin = getCurrentMinutesOfDay()
         var totalMins = 0
 
@@ -623,8 +805,8 @@ class MainActivity : AppCompatActivity() {
                 totalMins += (endM - startM)
             }
 
-            val isNow = (selectedDayTab == 0) && startM != null && endM != null && nowMin in startM until endM
-            val isDone = (selectedDayTab == 0) && endM != null && nowMin >= endM
+            val isNow = isToday && startM != null && endM != null && nowMin in startM until endM
+            val isDone = isToday && endM != null && nowMin >= endM
 
             val cardBg = when {
                 isNow -> "#26131C"
@@ -721,6 +903,72 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
             setPadding(0, dp(6), 0, dp(8))
         })
+    }
+
+    private fun renderExamsTab() {
+        val group = getActiveGroup()
+        val exams = RmtStaticData.parseExamsFromAppData(appDataJson, group)
+
+        contentContainer.addView(TextView(this).apply {
+            text = "Экзамены и консультации • $group"
+            setTextColor(Color.WHITE)
+            textSize = 17f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(0, 0, 0, dp(10))
+        })
+
+        if (exams.isEmpty()) {
+            val card = makeCard("#161924", "#2E3548")
+            card.addView(TextView(this).apply {
+                text = "📝 Расписание сессии и консультаций пока не опубликовано"
+                setTextColor(Color.WHITE)
+                textSize = 14.5f
+                setTypeface(null, Typeface.BOLD)
+            })
+            card.addView(TextView(this).apply {
+                text = "Когда на сайте РМТ или в API появится массив exams для группы $group, даты, время, аудитории и консультации автоматически появятся здесь."
+                setTextColor(Color.parseColor("#94A3B8"))
+                textSize = 12.5f
+                setPadding(0, dp(6), 0, 0)
+            })
+            contentContainer.addView(card)
+            return
+        }
+
+        for (ex in exams) {
+            val card = makeCard("#151822", "#2B3144").apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(10) }
+            }
+            card.addView(TextView(this).apply {
+                text = ex.kind.uppercase(Locale.getDefault())
+                setTextColor(Color.parseColor("#FCA5A5"))
+                textSize = 10.5f
+                setTypeface(null, Typeface.BOLD)
+            })
+            card.addView(TextView(this).apply {
+                text = ex.subject
+                setTextColor(Color.WHITE)
+                textSize = 15f
+                setTypeface(null, Typeface.BOLD)
+                setPadding(0, dp(3), 0, dp(4))
+            })
+            val metaParts = listOfNotNull(
+                ex.dateStr.takeIf { it.isNotEmpty() },
+                ex.timeStr.takeIf { it.isNotEmpty() },
+                ex.cab.takeIf { it.isNotEmpty() }?.let { "каб. $it" }
+            )
+            if (metaParts.isNotEmpty()) {
+                card.addView(TextView(this).apply {
+                    text = metaParts.joinToString(" • ")
+                    setTextColor(Color.parseColor("#CBD5E1"))
+                    textSize = 12f
+                })
+            }
+            contentContainer.addView(card)
+        }
     }
 
     private fun copyScheduleToClipboard(group: String, dateStr: String, lessons: JSONArray) {
@@ -836,8 +1084,8 @@ class MainActivity : AppCompatActivity() {
             setTypeface(null, Typeface.BOLD)
         })
         lunchCard.addView(TextView(this).apply {
-            text = "• 1 поток (10:40 – 11:00): СЛ-26-1/2, М-26-1/2, РМ-26, РА-26-1/2, АТ-26, Э-26\n• 2 поток (11:00 – 11:20): СЛ-25-1/2, М-25-1/2, РМ-25, РА-25, АТ-25, Э-25\n• 3 поток (12:05 – 12:25): СЛ-24-1/2, РА-24, АТ-24-1/2" +
-                "• 2 поток (11:00 – 11:20): СЛ-25-1/2, М-25-1/2, РМ-25, РА-25, АТ-25, Э-25" +
+            text = "• 1 поток (10:40 – 11:00): СЛ-26-1/2, М-26-1/2, РМ-26, РА-26-1/2, АТ-26, Э-26\n" +
+                "• 2 поток (11:00 – 11:20): СЛ-25-1/2, М-25-1/2, РМ-25, РА-25, АТ-25, Э-25\n" +
                 "• 3 поток (12:05 – 12:25): СЛ-24-1/2, РА-24, АТ-24-1/2"
             setTextColor(Color.parseColor("#CBD5E1"))
             textSize = 12f
@@ -887,7 +1135,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             for (t in filtered) {
-                val surname = t.fullName.split(" ").firstOrNull()?.lowercase() ?: ""
+                val surname = t.surname.lowercase()
                 val liveMatches = mutableListOf<String>()
 
                 if (allGroupsToday != null && surname.length >= 4) {
@@ -1108,9 +1356,10 @@ class MainActivity : AppCompatActivity() {
         val currentTheme = prefs.getString("widget_theme", "rmt_dark") ?: "rmt_dark"
         val themes = listOf(
             Triple("rmt_dark", "Фирменный РМТ (тёмно-бордовый)", "Классический градиент техникума"),
+            Triple("liquid_glass", "Жидкое стекло", "Глянцевый перелив и световой контур поверх обоев"),
+            Triple("glass", "Полупрозрачное стекло", "Эффект матового стекла поверх обоев"),
             Triple("material_you", "Material You (Динамический)", "Подстраивается под палитру обоев Android 12+"),
             Triple("system", "Системный (День / Ночь)", "Светлый днём, тёмный ночью"),
-            Triple("glass", "Полупрозрачное стекло", "Эффект матового стекла поверх обоев"),
             Triple("amoled", "Минимализм AMOLED", "Глубокий чёрный фон без лишних акцентов"),
             Triple("clear", "Кристально прозрачный", "Почти невидимая подложка поверх обоев")
         )
@@ -1263,7 +1512,9 @@ class MainActivity : AppCompatActivity() {
 
                 if (latestRelease == null) {
                     runOnUiThread {
-                        Toast.makeText(this, "Не удалось проверить обновления", Toast.LENGTH_SHORT).show()
+                        if (!isFinishing && !isDestroyed) {
+                            Toast.makeText(this, "Не удалось проверить обновления", Toast.LENGTH_SHORT).show()
+                        }
                     }
                     return@execute
                 }
@@ -1272,6 +1523,7 @@ class MainActivity : AppCompatActivity() {
                 val isNewer = isRemoteVersionNewer(latestTag, currentVersionName)
 
                 runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
                     if (isNewer) {
                         android.app.AlertDialog.Builder(this)
                             .setTitle("Доступно обновление $latestTag")
@@ -1291,7 +1543,9 @@ class MainActivity : AppCompatActivity() {
                 }
             } catch (_: Exception) {
                 runOnUiThread {
-                    Toast.makeText(this, "Не удалось проверить обновления", Toast.LENGTH_SHORT).show()
+                    if (!isFinishing && !isDestroyed) {
+                        Toast.makeText(this, "Не удалось проверить обновления", Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
         }
@@ -1481,5 +1735,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun dp(value: Int): Int {
         return (value * resources.displayMetrics.density).toInt()
+    }
+
+    override fun onDestroy() {
+        executor.shutdownNow()
+        super.onDestroy()
     }
 }
