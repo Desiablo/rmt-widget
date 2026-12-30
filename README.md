@@ -1,6 +1,6 @@
 # РМТ Расписание — Android-приложение и виджеты
 
-![Version](https://img.shields.io/badge/version-0.3.0%20beta-D91E36?style=flat-square)
+![Version](https://img.shields.io/badge/version-1.0%20beta-D91E36?style=flat-square)
 ![Platform](https://img.shields.io/badge/platform-Android%20%7C%20Kotlin-1E293B?style=flat-square)
 ![Build APK](https://github.com/Desiablo/rmt-widget/actions/workflows/build-apk.yml/badge.svg)
 
