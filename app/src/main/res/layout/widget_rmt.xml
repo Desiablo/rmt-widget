@@ -118,7 +118,7 @@
             android:textSize="21sp"
             android:textStyle="bold"/>
 
-        <!-- Day / Replacements indicator + Progress Dots -->
+        <!-- Day / Replacements indicator + Toggle Today/Tomorrow + Progress Dots -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -136,6 +136,23 @@
                 android:text="Сегодня"
                 android:textColor="#CBD5E1"
                 android:textSize="11sp"
+                android:textStyle="bold"/>
+
+            <TextView
+                android:id="@+id/tv_day_toggle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/bg_cab_badge"
+                android:clickable="true"
+                android:focusable="true"
+                android:paddingStart="6dp"
+                android:paddingTop="1dp"
+                android:paddingEnd="6dp"
+                android:paddingBottom="1dp"
+                android:text="⇄ Завтра"
+                android:textColor="#FCA5A5"
+                android:textSize="9sp"
                 android:textStyle="bold"/>
 
             <TextView

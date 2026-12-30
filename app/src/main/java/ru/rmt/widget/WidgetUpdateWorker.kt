@@ -1,7 +1,5 @@
 package ru.rmt.widget
 
-import android.appwidget.AppWidgetManager
-import android.content.ComponentName
 import android.content.Context
 import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
@@ -19,41 +17,37 @@ class WidgetUpdateWorker(
     override fun doWork(): Result {
         val prefs = applicationContext.getSharedPreferences(WidgetNetworkHelper.PREFS_NAME, Context.MODE_PRIVATE)
         val group = prefs.getString("group", "АТ-26") ?: "АТ-26"
-        val isTeacher = prefs.getString("user_role", "student") == "teacher"
 
-        val body = WidgetNetworkHelper.fetchWidgetJsonWithRetry(group)
-        if (body != null) {
-            prefs.edit()
-                .putString("last_json_$group", body)
+        // Один запрос вместо двух: получаем полный /api/app-data (сегодня + завтра)
+        val appDataStr = WidgetNetworkHelper.fetchAppDataJsonWithRetry(group)
+        if (appDataStr != null) {
+            val builtWidget = WidgetNetworkHelper.buildWidgetPayloadFromAppData(appDataStr, group, "auto")
+            val editor = prefs.edit()
+                .putString("cached_app_data_$group", appDataStr)
                 .putBoolean("offline_$group", false)
-                .apply()
+            if (builtWidget != null) {
+                editor.putString("last_json_$group", builtWidget.toString())
+            }
+            editor.apply()
         } else {
             prefs.edit()
                 .putBoolean("offline_$group", true)
                 .apply()
         }
 
-        if (isTeacher) {
-            val appDataStr = WidgetNetworkHelper.fetchAppDataJsonWithRetry(group)
-            if (appDataStr != null) {
-                prefs.edit()
-                    .putString("cached_app_data_$group", appDataStr)
-                    .putBoolean("offline_$group", false)
-                    .apply()
+        val selectedTeacher = prefs.getString("selected_teacher", null)?.trim().orEmpty()
+        if (selectedTeacher.isNotEmpty()) {
+            val teacherJsonStr = WidgetNetworkHelper.fetchTeacherScheduleJsonWithRetry(selectedTeacher)
+            if (teacherJsonStr != null) {
+                prefs.edit().putString("cached_teacher_$selectedTeacher", teacherJsonStr).apply()
             }
         }
 
-        val manager = AppWidgetManager.getInstance(applicationContext)
-
-        val largeIds = manager.getAppWidgetIds(ComponentName(applicationContext, RmtWidgetProvider::class.java))
-        for (id in largeIds) {
-            RmtWidgetProvider.renderWidget(applicationContext, manager, id, isUpdating = false)
-        }
-
-        val miniIds = manager.getAppWidgetIds(ComponentName(applicationContext, RmtMiniWidgetProvider::class.java))
-        for (id in miniIds) {
-            RmtMiniWidgetProvider.renderMiniWidget(applicationContext, manager, id, isUpdating = false)
-        }
+        RmtWidgetProvider.renderAll(applicationContext, isUpdating = false)
+        RmtMiniWidgetProvider.renderAll(applicationContext, isUpdating = false)
+        RmtStripWidgetProvider.renderAll(applicationContext, isUpdating = false)
+        RmtTeacherWidgetProvider.renderAll(applicationContext, isUpdating = false)
+        RmtTeacherStripWidgetProvider.renderAll(applicationContext, isUpdating = false)
 
         return Result.success()
     }

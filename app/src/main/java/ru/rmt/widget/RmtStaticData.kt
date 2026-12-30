@@ -88,12 +88,15 @@ object RmtStaticData {
         Triple("4 пара", "12:10 – 13:20", "Окончание субботы")
     )
 
+    private fun normRu(s: String?): String =
+        s?.trim()?.lowercase()?.replace('ё', 'е').orEmpty()
+
     fun findTeacherByNameOrSurname(query: String?): TeacherInfo? {
-        val norm = query?.trim()?.lowercase().orEmpty()
+        val norm = normRu(query)
         if (norm.isEmpty()) return null
-        return TEACHERS.firstOrNull { it.fullName.lowercase() == norm || it.shortName.lowercase() == norm }
-            ?: TEACHERS.firstOrNull { it.surname.lowercase() == norm }
-            ?: TEACHERS.firstOrNull { it.fullName.lowercase().contains(norm) }
+        return TEACHERS.firstOrNull { normRu(it.fullName) == norm || normRu(it.shortName) == norm }
+            ?: TEACHERS.firstOrNull { normRu(it.surname) == norm }
+            ?: TEACHERS.firstOrNull { normRu(it.fullName).contains(norm) }
     }
 
     fun collectTeacherLessonsForDay(
@@ -101,13 +104,13 @@ object RmtStaticData {
         teacherSurname: String,
         dayKey: String = "today"
     ): List<JSONObject> {
-        val cleanSurname = teacherSurname.trim().lowercase()
+        val cleanSurname = normRu(teacherSurname).split(" ").firstOrNull().orEmpty()
         if (appData == null || cleanSurname.length < 3) return emptyList()
 
         val sourceObj = if (dayKey == "tomorrow") {
-            appData.optJSONObject("allGroupsTomorrow") ?: appData.optJSONObject("allGroupsToday")
+            appData.optJSONObject("allGroupsTomorrow")
         } else {
-            appData.optJSONObject("allGroupsToday") ?: appData.optJSONObject("allGroupsTomorrow")
+            appData.optJSONObject("allGroupsToday")
         } ?: return emptyList()
 
         val result = mutableListOf<JSONObject>()
@@ -117,8 +120,8 @@ object RmtStaticData {
             val arr = sourceObj.optJSONArray(grpName) ?: continue
             for (i in 0 until arr.length()) {
                 val lesson = arr.optJSONObject(i) ?: continue
-                val raw = lesson.optString("raw", "").lowercase()
-                val title = lesson.optString("title", "").lowercase()
+                val raw = normRu(lesson.optString("raw", ""))
+                val title = normRu(lesson.optString("title", ""))
                 if (raw.contains(cleanSurname) || title.contains(cleanSurname)) {
                     val copy = JSONObject(lesson.toString())
                     val existingTitle = copy.optString("title", "")

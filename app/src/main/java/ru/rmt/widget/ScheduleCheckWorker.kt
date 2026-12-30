@@ -13,6 +13,7 @@ import androidx.core.content.ContextCompat
 import androidx.work.Worker
 import androidx.work.WorkerParameters
 import org.json.JSONObject
+import java.util.Calendar
 
 class ScheduleCheckWorker(
     appContext: Context,
@@ -20,37 +21,52 @@ class ScheduleCheckWorker(
 ) : Worker(appContext, workerParams) {
 
     override fun doWork(): Result {
+        // Не дёргаем сеть глубокой ночью (23:00–05:59)
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        if (hour >= 23 || hour < 6) {
+            return Result.success()
+        }
+
         val prefs = applicationContext.getSharedPreferences(WidgetNetworkHelper.PREFS_NAME, Context.MODE_PRIVATE)
         val group = prefs.getString("group", "АТ-26") ?: "АТ-26"
         val isTeacher = prefs.getString("user_role", "student") == "teacher"
 
-        val widgetBody = WidgetNetworkHelper.fetchWidgetJsonWithRetry(group)
-        if (widgetBody != null) {
-            prefs.edit()
-                .putString("last_json_$group", widgetBody)
+        // Один сетевой запрос вместо двух: /api/app-data содержит и сегодня, и завтра
+        val freshJsonStr = WidgetNetworkHelper.fetchAppDataJsonWithRetry(group)
+        if (freshJsonStr != null) {
+            val builtWidget = WidgetNetworkHelper.buildWidgetPayloadFromAppData(freshJsonStr, group, "auto")
+            val editor = prefs.edit()
+                .putString("cached_app_data_$group", freshJsonStr)
                 .putBoolean("offline_$group", false)
-                .apply()
+            if (builtWidget != null) {
+                editor.putString("last_json_$group", builtWidget.toString())
+            }
+            editor.apply()
         } else {
             prefs.edit()
                 .putBoolean("offline_$group", true)
                 .apply()
         }
 
-        val freshJsonStr = WidgetNetworkHelper.fetchAppDataJsonWithRetry(group)
-        if (freshJsonStr != null) {
-            prefs.edit()
-                .putString("cached_app_data_$group", freshJsonStr)
-                .putBoolean("offline_$group", false)
-                .apply()
+        // Если выбран преподаватель — обновляем его расписание напрямую через /api/teacher-schedule
+        val selectedTeacher = prefs.getString("selected_teacher", null)?.trim().orEmpty()
+        var teacherJsonStr: String? = null
+        if (selectedTeacher.isNotEmpty()) {
+            teacherJsonStr = WidgetNetworkHelper.fetchTeacherScheduleJsonWithRetry(selectedTeacher)
+            if (teacherJsonStr != null) {
+                prefs.edit().putString("cached_teacher_$selectedTeacher", teacherJsonStr).apply()
+            }
         }
 
-        RmtWidgetProvider.refreshAll(applicationContext)
-        RmtMiniWidgetProvider.refreshAll(applicationContext)
+        // Перерисовываем все виджеты локально без запуска второго воркера
+        RmtWidgetProvider.renderAll(applicationContext, isUpdating = false)
+        RmtMiniWidgetProvider.renderAll(applicationContext, isUpdating = false)
+        RmtStripWidgetProvider.renderAll(applicationContext, isUpdating = false)
+        RmtTeacherWidgetProvider.renderAll(applicationContext, isUpdating = false)
+        RmtTeacherStripWidgetProvider.renderAll(applicationContext, isUpdating = false)
 
         if (!prefs.getBoolean("bg_notify_enabled", true)) return Result.success()
-        if (freshJsonStr == null) {
-            return if (widgetBody != null) Result.success() else Result.retry()
-        }
+        if (freshJsonStr == null) return Result.retry()
 
         try {
             val freshObj = JSONObject(freshJsonStr)
@@ -80,38 +96,61 @@ class ScheduleCheckWorker(
                 }
             }
 
+            // Уведомляем ТОЛЬКО если у этой группы действительно есть замены (isRepl == true)
             val todayObj = freshObj.optJSONObject("today")
             val tomorrowObj = freshObj.optJSONObject("tomorrow")
 
-            val newFingerprint = buildString {
-                append(todayObj?.optString("dateStr")).append("|")
-                append(todayObj?.optBoolean("hasReplacements")).append("|")
-                append(todayObj?.optJSONArray("lessons")?.toString()).append("||")
-                append(tomorrowObj?.optString("dateStr")).append("|")
-                append(tomorrowObj?.optBoolean("hasReplacements")).append("|")
-                append(tomorrowObj?.optJSONArray("lessons")?.toString())
+            val todayRepls = collectReplacementsForDay(todayObj, "Сегодня")
+            val tomorrowRepls = collectReplacementsForDay(tomorrowObj, "Завтра")
+            val allRepls = todayRepls + tomorrowRepls
+
+            val replFingerprint = buildString {
+                append(todayObj?.optString("dateStr")).append(":")
+                todayRepls.forEach { append(it).append(";") }
+                append("||")
+                append(tomorrowObj?.optString("dateStr")).append(":")
+                tomorrowRepls.forEach { append(it).append(";") }
             }
 
-            val oldFingerprint = prefs.getString("bg_fingerprint_$group", null)
+            val oldFingerprint = prefs.getString("bg_repl_fp_$group", null)
             prefs.edit()
-                .putString("bg_fingerprint_$group", newFingerprint)
+                .putString("bg_repl_fp_$group", replFingerprint)
                 .apply()
 
-            if (oldFingerprint != null && oldFingerprint != newFingerprint) {
-                val hasRepl = (todayObj?.optBoolean("hasReplacements") == true) ||
-                    (tomorrowObj?.optBoolean("hasReplacements") == true)
-                val title = if (hasRepl) {
-                    "⚡ Замены в расписании ($group)"
-                } else {
-                    "📅 Обновилось расписание ($group)"
-                }
-                val text = "Появились изменения в парах или кабинетах. Нажми, чтобы открыть."
-                sendNotification(title, text)
+            if (oldFingerprint != null && oldFingerprint != replFingerprint && allRepls.isNotEmpty()) {
+                val preview = allRepls.take(2).joinToString(" • ")
+                sendNotification(
+                    "⚡ Замены в расписании ($group)",
+                    preview
+                )
             }
         } catch (_: Exception) {
         }
 
         return Result.success()
+    }
+
+    private fun collectReplacementsForDay(dayObj: JSONObject?, label: String): List<String> {
+        if (dayObj == null || dayObj.optBoolean("notFound") || dayObj.optBoolean("isSunday")) {
+            return emptyList()
+        }
+        val lessons = dayObj.optJSONArray("lessons") ?: return emptyList()
+        val result = mutableListOf<String>()
+        for (i in 0 until lessons.length()) {
+            val item = lessons.optJSONObject(i) ?: continue
+            if (!item.optBoolean("isRepl", false)) continue
+            val num = item.optInt("num", 0)
+            val title = item.optString("title", "").ifEmpty { item.optString("raw", "Замена") }
+            val cab = item.optString("cab", "")
+            val line = buildString {
+                append(label)
+                if (num > 0) append(" ").append(num).append(" п.: ") else append(": ")
+                append(title)
+                if (cab.isNotEmpty()) append(" (").append(cab).append(")")
+            }
+            result.add(line)
+        }
+        return result
     }
 
     private fun sendNotification(title: String, text: String) {
@@ -146,9 +185,10 @@ class ScheduleCheckWorker(
         )
 
         val notif = NotificationCompat.Builder(applicationContext, channelId)
-            .setSmallIcon(R.drawable.ic_launcher_rmt)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setAutoCancel(true)
             .setContentIntent(pi)
             .build()

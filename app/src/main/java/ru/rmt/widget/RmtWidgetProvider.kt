@@ -33,7 +33,11 @@ class RmtWidgetProvider : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
         val action = intent.action ?: return
-        if (action != ACTION_REFRESH && action != ACTION_NEXT_PAGE && action != ACTION_PREV_PAGE) return
+        if (action != ACTION_REFRESH &&
+            action != ACTION_NEXT_PAGE &&
+            action != ACTION_PREV_PAGE &&
+            action != ACTION_TOGGLE_DAY
+        ) return
 
         val manager = AppWidgetManager.getInstance(context)
         val prefs = context.getSharedPreferences(WidgetNetworkHelper.PREFS_NAME, Context.MODE_PRIVATE)
@@ -73,6 +77,24 @@ class RmtWidgetProvider : AppWidgetProvider() {
                     renderWidget(context, manager, id, isUpdating = false)
                 }
             }
+            ACTION_TOGGLE_DAY -> {
+                for (id in targetIds) {
+                    val current = prefs.getString("day_$id", "auto") ?: "auto"
+                    val effectiveCurrent = if (current == "auto") {
+                        val cal = Calendar.getInstance()
+                        val mins = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+                        if (cal.get(Calendar.DAY_OF_WEEK) == Calendar.SUNDAY || mins >= 17 * 60 + 30) "tomorrow" else "today"
+                    } else {
+                        current
+                    }
+                    val nextDay = if (effectiveCurrent == "today") "tomorrow" else "today"
+                    prefs.edit()
+                        .putString("day_$id", nextDay)
+                        .putInt("page_$id", 0)
+                        .apply()
+                    renderWidget(context, manager, id, isUpdating = false)
+                }
+            }
         }
     }
 
@@ -80,14 +102,19 @@ class RmtWidgetProvider : AppWidgetProvider() {
         const val ACTION_REFRESH = "ru.rmt.widget.ACTION_REFRESH"
         const val ACTION_NEXT_PAGE = "ru.rmt.widget.ACTION_NEXT_PAGE"
         const val ACTION_PREV_PAGE = "ru.rmt.widget.ACTION_PREV_PAGE"
+        const val ACTION_TOGGLE_DAY = "ru.rmt.widget.ACTION_TOGGLE_DAY"
         private const val PAGE_SIZE = 3
 
-        fun refreshAll(context: Context) {
+        fun renderAll(context: Context, isUpdating: Boolean) {
             val manager = AppWidgetManager.getInstance(context)
             val ids = manager.getAppWidgetIds(ComponentName(context, RmtWidgetProvider::class.java))
             for (id in ids) {
-                renderWidget(context, manager, id, isUpdating = true)
+                renderWidget(context, manager, id, isUpdating = isUpdating)
             }
+        }
+
+        fun refreshAll(context: Context) {
+            renderAll(context, isUpdating = true)
             WidgetUpdateWorker.enqueueRefresh(context)
         }
 
@@ -163,7 +190,7 @@ class RmtWidgetProvider : AppWidgetProvider() {
             views.setTextColor(R.id.tv_next3_sub, mutedText)
         }
 
-        fun buildTeacherWidgetPayload(context: Context, group: String): JSONObject? {
+        fun buildTeacherWidgetPayload(context: Context, group: String, dayKey: String = "today"): JSONObject? {
             val prefs = context.getSharedPreferences(WidgetNetworkHelper.PREFS_NAME, Context.MODE_PRIVATE)
             if (prefs.getString("user_role", "student") != "teacher") return null
             val teacher = RmtStaticData.findTeacherByNameOrSurname(prefs.getString("selected_teacher", null))
@@ -171,7 +198,8 @@ class RmtWidgetProvider : AppWidgetProvider() {
 
             val appDataStr = prefs.getString("cached_app_data_$group", null) ?: return null
             val appData = try { JSONObject(appDataStr) } catch (_: Exception) { return null }
-            val lessons = RmtStaticData.collectTeacherLessonsForDay(appData, teacher.surname, "today")
+            val resolvedDay = if (dayKey == "tomorrow") "tomorrow" else "today"
+            val lessons = RmtStaticData.collectTeacherLessonsForDay(appData, teacher.surname, resolvedDay)
 
             val cal = Calendar.getInstance()
             val nowMin = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
@@ -234,10 +262,11 @@ class RmtWidgetProvider : AppWidgetProvider() {
             return JSONObject()
                 .put("statusLabel", statusLabel)
                 .put("group", teacher.shortName)
+                .put("dayKey", resolvedDay)
                 .put("mainSubject", mainSubject)
                 .put("mainCab", mainCab)
                 .put("mainTime", mainTime)
-                .put("dayLabel", "Преподаватель • ${teacher.surname}")
+                .put("dayLabel", if (resolvedDay == "tomorrow") "Завтра • ${teacher.surname}" else "Сегодня • ${teacher.surname}")
                 .put("nextList", nextListArr)
         }
 
@@ -257,8 +286,15 @@ class RmtWidgetProvider : AppWidgetProvider() {
         ) {
             val prefs = context.getSharedPreferences(WidgetNetworkHelper.PREFS_NAME, Context.MODE_PRIVATE)
             val group = prefs.getString("group", "АТ-26") ?: "АТ-26"
-            val teacherPayload = buildTeacherWidgetPayload(context, group)
-            val cached = teacherPayload?.toString() ?: prefs.getString("last_json_$group", null)
+            val dayKey = prefs.getString("day_$appWidgetId", "auto") ?: "auto"
+            val teacherPayload = buildTeacherWidgetPayload(context, group, dayKey)
+            val appDataStr = prefs.getString("cached_app_data_$group", null)
+            val localFromAppData = if (teacherPayload == null && appDataStr != null) {
+                WidgetNetworkHelper.buildWidgetPayloadFromAppData(appDataStr, group, dayKey)
+            } else null
+            val cached = teacherPayload?.toString()
+                ?: localFromAppData?.toString()
+                ?: prefs.getString("last_json_$group", null)
             val isOffline = if (teacherPayload != null) false else prefs.getBoolean("offline_$group", false)
 
             if (cached != null) {
@@ -313,6 +349,11 @@ class RmtWidgetProvider : AppWidgetProvider() {
             )
             views.setTextViewText(R.id.tv_main_time, json.optString("mainTime", "— : —"))
             views.setTextViewText(R.id.tv_day_label, json.optString("dayLabel", "Сегодня"))
+            val effectiveDay = json.optString("dayKey", "today")
+            views.setTextViewText(
+                R.id.tv_day_toggle,
+                if (effectiveDay == "tomorrow") "⇄ Сегодня" else "⇄ Завтра"
+            )
 
             val nextList = json.optJSONArray("nextList") ?: JSONArray()
             val totalItems = nextList.length()
@@ -374,6 +415,10 @@ class RmtWidgetProvider : AppWidgetProvider() {
             views.setOnClickPendingIntent(
                 R.id.right_list_area,
                 makePendingIntent(context, ACTION_NEXT_PAGE, appWidgetId, 4)
+            )
+            views.setOnClickPendingIntent(
+                R.id.tv_day_toggle,
+                makePendingIntent(context, ACTION_TOGGLE_DAY, appWidgetId, 5)
             )
         }
 

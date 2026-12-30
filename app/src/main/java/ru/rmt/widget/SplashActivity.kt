@@ -8,10 +8,8 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
-import android.view.MotionEvent
 import android.view.ViewGroup
 import android.widget.FrameLayout
-import android.widget.TextView
 import android.widget.VideoView
 import androidx.appcompat.app.AppCompatActivity
 
@@ -46,20 +44,7 @@ class SplashActivity : AppCompatActivity() {
         }
         videoView = vv
 
-        val skipHint = TextView(this).apply {
-            text = "Нажми, чтобы пропустить"
-            setTextColor(Color.parseColor("#6694A3B8"))
-            textSize = 11f
-            setPadding(0, 0, 0, (24 * resources.displayMetrics.density).toInt())
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            )
-        }
-
         rootLayout.addView(vv)
-        rootLayout.addView(skipHint)
         setContentView(rootLayout)
 
         WidgetUpdateWorker.enqueueRefresh(this)
@@ -91,21 +76,18 @@ class SplashActivity : AppCompatActivity() {
         }
     }
 
-    override fun dispatchTouchEvent(ev: MotionEvent?): Boolean {
-        if (ev?.action == MotionEvent.ACTION_DOWN) {
-            navigateToMain(immediate = true)
-            return true
-        }
-        return super.dispatchTouchEvent(ev)
-    }
-
     private fun navigateToMain(immediate: Boolean = false) {
         if (navigated) return
         navigated = true
         handler.removeCallbacksAndMessages(null)
 
+        val mainIntent = Intent(this, MainActivity::class.java).apply {
+            data = intent?.data
+            action = intent?.action
+        }
+
         if (immediate) {
-            startActivity(Intent(this, MainActivity::class.java))
+            startActivity(mainIntent)
             overridePendingTransition(0, 0)
             finish()
             return
@@ -115,7 +97,7 @@ class SplashActivity : AppCompatActivity() {
             .alpha(0f)
             .setDuration(240L)
             .withEndAction {
-                startActivity(Intent(this, MainActivity::class.java))
+                startActivity(mainIntent)
                 overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
                 finish()
             }

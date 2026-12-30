@@ -115,8 +115,7 @@ class MainActivity : AppCompatActivity() {
             background = makeRoundRect("#2A131C", 12, "#55D91E36")
             setOnClickListener {
                 fetchAppData(forceToast = true)
-                RmtWidgetProvider.refreshAll(this@MainActivity)
-                RmtMiniWidgetProvider.refreshAll(this@MainActivity)
+                refreshAllWidgets()
             }
         }
 
@@ -204,6 +203,99 @@ class MainActivity : AppCompatActivity() {
         updateNavHighlight()
         renderCurrentTab()
         fetchAppData(forceToast = false)
+        handleIncomingLinkIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingLinkIntent(intent)
+    }
+
+    private fun handleIncomingLinkIntent(incoming: Intent?) {
+        val uri = incoming?.data ?: return
+        if (uri.scheme == "rmtwidget" && uri.host == "link") {
+            val code = uri.getQueryParameter("code")?.filter { it.isDigit() }.orEmpty()
+            if (code.length == 6) {
+                incoming.data = null
+                linkWithBotCode(code)
+            }
+        }
+    }
+
+    private fun showBotLinkDialog() {
+        val input = EditText(this).apply {
+            hint = "6-значный код из бота"
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setSingleLine(true)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Привязка к Telegram-боту")
+            .setMessage("В боте нажми «📱 Приложение» → «🔗 Привязать Android-приложение» и введи 6-значный код:")
+            .setView(input)
+            .setPositiveButton("Привязать") { _, _ ->
+                val code = input.text.toString().filter { it.isDigit() }
+                if (code.length != 6) {
+                    Toast.makeText(this, "Нужно ровно 6 цифр", Toast.LENGTH_SHORT).show()
+                } else {
+                    linkWithBotCode(code)
+                }
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
+    }
+
+    private fun linkWithBotCode(code: String) {
+        Toast.makeText(this, "Привязываю к боту...", Toast.LENGTH_SHORT).show()
+        executor.execute {
+            val profile = WidgetNetworkHelper.linkProfileByCode(code)
+            runOnUiThread {
+                if (profile == null) {
+                    Toast.makeText(this, "Код недействителен или истёк", Toast.LENGTH_LONG).show()
+                    return@runOnUiThread
+                }
+                val newGroup = profile.optString("group", "").trim().ifEmpty { "АТ-26" }
+                val isTeacher = profile.optBoolean("is_teacher", false)
+                val teacherName = profile.optString("teacher_name", "").trim()
+                val fullName = profile.optString("full_name", "").trim()
+
+                val editor = prefs.edit()
+                    .putString("group", newGroup)
+                    .putString("user_role", if (isTeacher) "teacher" else "student")
+                    .putBoolean("linked_from_bot", true)
+                    .putBoolean("is_main_admin", profile.optBoolean("is_main_admin", false))
+                    .putBoolean("is_beta_tester", profile.optBoolean("is_beta_tester", false))
+                if (teacherName.isNotEmpty()) {
+                    editor.putString("selected_teacher", teacherName)
+                }
+                if (fullName.isNotEmpty()) {
+                    editor.putString("user_full_name", fullName)
+                }
+                editor.apply()
+
+                rebuildProfileBar()
+                rebuildGroupChips()
+                renderCurrentTab()
+                fetchAppData(forceToast = false)
+                refreshAllWidgets()
+
+                val msg = if (isTeacher && teacherName.isNotEmpty()) {
+                    "✅ Привязано! Преподаватель: $teacherName"
+                } else {
+                    "✅ Привязано! Группа: $newGroup"
+                }
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun refreshAllWidgets() {
+        RmtWidgetProvider.refreshAll(this)
+        RmtMiniWidgetProvider.refreshAll(this)
+        RmtStripWidgetProvider.renderAll(this, isUpdating = false)
+        RmtTeacherWidgetProvider.renderAll(this, isUpdating = false)
+        RmtTeacherStripWidgetProvider.renderAll(this, isUpdating = false)
     }
 
     private fun isTeacherMode(): Boolean {
@@ -299,6 +391,22 @@ class MainActivity : AppCompatActivity() {
 
         profileBar.addView(studentChip)
         profileBar.addView(teacherChip)
+
+        val linked = prefs.getBoolean("linked_from_bot", false)
+        val linkChip = TextView(this).apply {
+            text = if (linked) "🔗 Бот ✓" else "🔗 Бот"
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(if (linked) Color.parseColor("#86EFAC") else Color.parseColor("#CBD5E1"))
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+            background = if (linked) makeRoundRect("#14281E", 10, "#3386EFAC") else makeRoundRect("#151822", 10, "#262B3D")
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginStart = dp(8) }
+            setOnClickListener { showBotLinkDialog() }
+        }
+        profileBar.addView(linkChip)
     }
 
     private fun maybeAutoSelectTomorrow() {
@@ -521,8 +629,63 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun shouldBypassFeatureGuards(): Boolean {
+        if (prefs.getBoolean("is_main_admin", false)) return true
+        val betaOn = appDataJson?.optBoolean("betaMode", false) == true
+        return betaOn && prefs.getBoolean("is_beta_tester", false)
+    }
+
+    private fun isFeatureEnabledInApp(featureKey: String): Boolean {
+        val featuresObj = appDataJson?.optJSONObject("features") ?: return true
+        return featuresObj.optBoolean(featureKey, true)
+    }
+
+    private fun renderDisabledStubCard(title: String, message: String) {
+        val card = makeCard("#231419", "#66D91E36")
+        card.addView(TextView(this).apply {
+            text = title
+            setTextColor(Color.parseColor("#FCA5A5"))
+            textSize = 15f
+            setTypeface(null, Typeface.BOLD)
+        })
+        card.addView(TextView(this).apply {
+            text = message
+            setTextColor(Color.parseColor("#E2E8F0"))
+            textSize = 13f
+            setPadding(0, dp(8), 0, 0)
+        })
+        contentContainer.addView(card)
+    }
+
     private fun renderCurrentTab() {
         contentContainer.removeAllViews()
+        val isMainAdmin = prefs.getBoolean("is_main_admin", false)
+        val maintenanceOn = appDataJson?.optBoolean("maintenanceMode", false) == true
+        val disabledMsg = appDataJson?.optString("featureDisabledMsg", "")
+            ?.takeIf { it.isNotBlank() }
+            ?: "⛔️ Функция временно отключена администратором."
+
+        if (currentTab != 5 && maintenanceOn && !isMainAdmin) {
+            renderDisabledStubCard(
+                "🛠 Технические работы",
+                "Бот и приложение временно на техническом обслуживании. Скоро всё вернётся в штатный режим!"
+            )
+            return
+        }
+
+        if (!shouldBypassFeatureGuards()) {
+            val featureKey = when (currentTab) {
+                0 -> "schedule"
+                2 -> "bells"
+                3 -> "handbook"
+                else -> null
+            }
+            if (featureKey != null && !isFeatureEnabledInApp(featureKey)) {
+                renderDisabledStubCard("⛔️ Раздел отключён", disabledMsg)
+                return
+            }
+        }
+
         when (currentTab) {
             0 -> renderScheduleTab()
             1 -> renderExamsTab()

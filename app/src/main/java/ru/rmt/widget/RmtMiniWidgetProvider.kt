@@ -40,12 +40,16 @@ class RmtMiniWidgetProvider : AppWidgetProvider() {
     }
 
     companion object {
-        fun refreshAll(context: Context) {
+        fun renderAll(context: Context, isUpdating: Boolean) {
             val manager = AppWidgetManager.getInstance(context)
             val ids = manager.getAppWidgetIds(ComponentName(context, RmtMiniWidgetProvider::class.java))
             for (id in ids) {
-                renderMiniWidget(context, manager, id, isUpdating = true)
+                renderMiniWidget(context, manager, id, isUpdating = isUpdating)
             }
+        }
+
+        fun refreshAll(context: Context) {
+            renderAll(context, isUpdating = true)
             WidgetUpdateWorker.enqueueRefresh(context)
         }
 
