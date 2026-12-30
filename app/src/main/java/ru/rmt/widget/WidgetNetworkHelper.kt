@@ -69,6 +69,19 @@ object WidgetNetworkHelper {
         }
     }
 
+    fun syncProfileByToken(token: String): JSONObject? {
+        val clean = token.trim()
+        if (clean.length < 16) return null
+        val encoded = URLEncoder.encode(clean, "UTF-8")
+        val body = fetchUrlWithRetry("$BASE_URL/api/profile-sync?token=$encoded") ?: return null
+        return try {
+            val obj = JSONObject(body)
+            if (obj.optBoolean("ok", false)) obj else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     /**
      * Строит JSON-пейлоад для преподавательских виджетов напрямую из /api/teacher-schedule.
      */

@@ -203,8 +203,18 @@ class MainActivity : AppCompatActivity() {
         updateNavHighlight()
         renderCurrentTab()
         fetchAppData(forceToast = false)
-        handleIncomingLinkIntent(intent)
+        val hasIncomingLink = handleIncomingLinkIntent(intent)
+        val savedToken = prefs.getString("session_token", null)
+        if (!hasIncomingLink) {
+            if (savedToken.isNullOrBlank()) {
+                showBotLinkDialog(mandatory = true)
+            } else {
+                syncProfileFromServer(savedToken)
+            }
+        }
     }
+
+    private var mandatoryLinkDialog: android.app.AlertDialog? = null
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -212,29 +222,52 @@ class MainActivity : AppCompatActivity() {
         handleIncomingLinkIntent(intent)
     }
 
-    private fun handleIncomingLinkIntent(incoming: Intent?) {
-        val uri = incoming?.data ?: return
+    private fun handleIncomingLinkIntent(incoming: Intent?): Boolean {
+        val uri = incoming?.data ?: return false
         if (uri.scheme == "rmtwidget" && uri.host == "link") {
             val code = uri.getQueryParameter("code")?.filter { it.isDigit() }.orEmpty()
             if (code.length == 6) {
                 incoming.data = null
                 linkWithBotCode(code)
+                return true
             }
         }
+        return false
     }
 
-    private fun showBotLinkDialog() {
+    private fun showBotLinkDialog(mandatory: Boolean = false) {
+        if (mandatory && mandatoryLinkDialog?.isShowing == true) return
         val input = EditText(this).apply {
             hint = "6-значный код из бота"
             inputType = InputType.TYPE_CLASS_NUMBER
             setSingleLine(true)
             setPadding(dp(16), dp(12), dp(16), dp(12))
         }
-        android.app.AlertDialog.Builder(this)
-            .setTitle("Привязка к Telegram-боту")
-            .setMessage("В боте нажми «📱 Приложение» → «🔗 Привязать Android-приложение» и введи 6-значный код:")
+        val builder = android.app.AlertDialog.Builder(this)
+            .setTitle(if (mandatory) "🔐 Вход через Telegram-бота" else "Привязка к Telegram-боту")
+            .setMessage("В боте нажми «📱 Приложение» → «🔗 Привязать Android-приложение» и введи 6-значный код (или перейди по кнопке из бота):")
             .setView(input)
-            .setPositiveButton("Привязать") { _, _ ->
+            .setCancelable(!mandatory)
+            .setPositiveButton("Привязать", null)
+
+        if (!mandatory) {
+            builder.setNegativeButton("Закрыть", null)
+            builder.setNeutralButton("Отвязать") { _, _ ->
+                prefs.edit()
+                    .remove("session_token")
+                    .putBoolean("linked_from_bot", false)
+                    .putBoolean("role_is_teacher", false)
+                    .putBoolean("is_main_admin", false)
+                    .putBoolean("is_beta_tester", false)
+                    .apply()
+                rebuildProfileBar()
+                showBotLinkDialog(mandatory = true)
+            }
+        }
+
+        val dialog = builder.create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val code = input.text.toString().filter { it.isDigit() }
                 if (code.length != 6) {
                     Toast.makeText(this, "Нужно ровно 6 цифр", Toast.LENGTH_SHORT).show()
@@ -242,8 +275,50 @@ class MainActivity : AppCompatActivity() {
                     linkWithBotCode(code)
                 }
             }
-            .setNegativeButton("Отмена", null)
-            .show()
+        }
+        if (mandatory) {
+            mandatoryLinkDialog = dialog
+        }
+        dialog.show()
+    }
+
+    private fun applySyncedProfile(profile: JSONObject, newSessionToken: String? = null) {
+        val newGroup = profile.optString("group", "").trim().ifEmpty { "АТ-26" }
+        val isTeacher = profile.optBoolean("is_teacher", false)
+        val teacherName = profile.optString("teacher_name", "").trim()
+        val fullName = profile.optString("full_name", "").trim()
+
+        val editor = prefs.edit()
+            .putString("group", newGroup)
+            .putString("user_role", if (isTeacher) "teacher" else "student")
+            .putBoolean("role_is_teacher", isTeacher)
+            .putBoolean("linked_from_bot", true)
+            .putBoolean("is_main_admin", profile.optBoolean("is_main_admin", false))
+            .putBoolean("is_beta_tester", profile.optBoolean("is_beta_tester", false))
+        if (!newSessionToken.isNullOrBlank()) {
+            editor.putString("session_token", newSessionToken)
+        }
+        if (teacherName.isNotEmpty()) {
+            editor.putString("selected_teacher", teacherName)
+        }
+        if (fullName.isNotEmpty()) {
+            editor.putString("user_full_name", fullName)
+        }
+        editor.apply()
+    }
+
+    private fun syncProfileFromServer(token: String) {
+        executor.execute {
+            val profile = WidgetNetworkHelper.syncProfileByToken(token) ?: return@execute
+            runOnUiThread {
+                applySyncedProfile(profile)
+                rebuildProfileBar()
+                rebuildGroupChips()
+                renderCurrentTab()
+                fetchAppData(forceToast = false)
+                refreshAllWidgets()
+            }
+        }
     }
 
     private fun linkWithBotCode(code: String) {
@@ -255,24 +330,10 @@ class MainActivity : AppCompatActivity() {
                     Toast.makeText(this, "Код недействителен или истёк", Toast.LENGTH_LONG).show()
                     return@runOnUiThread
                 }
-                val newGroup = profile.optString("group", "").trim().ifEmpty { "АТ-26" }
-                val isTeacher = profile.optBoolean("is_teacher", false)
-                val teacherName = profile.optString("teacher_name", "").trim()
-                val fullName = profile.optString("full_name", "").trim()
-
-                val editor = prefs.edit()
-                    .putString("group", newGroup)
-                    .putString("user_role", if (isTeacher) "teacher" else "student")
-                    .putBoolean("linked_from_bot", true)
-                    .putBoolean("is_main_admin", profile.optBoolean("is_main_admin", false))
-                    .putBoolean("is_beta_tester", profile.optBoolean("is_beta_tester", false))
-                if (teacherName.isNotEmpty()) {
-                    editor.putString("selected_teacher", teacherName)
-                }
-                if (fullName.isNotEmpty()) {
-                    editor.putString("user_full_name", fullName)
-                }
-                editor.apply()
+                val token = profile.optString("sessionToken", "").trim()
+                applySyncedProfile(profile, token)
+                mandatoryLinkDialog?.dismiss()
+                mandatoryLinkDialog = null
 
                 rebuildProfileBar()
                 rebuildGroupChips()
@@ -280,6 +341,9 @@ class MainActivity : AppCompatActivity() {
                 fetchAppData(forceToast = false)
                 refreshAllWidgets()
 
+                val isTeacher = profile.optBoolean("is_teacher", false)
+                val teacherName = profile.optString("teacher_name", "").trim()
+                val newGroup = profile.optString("group", "").trim().ifEmpty { "АТ-26" }
                 val msg = if (isTeacher && teacherName.isNotEmpty()) {
                     "✅ Привязано! Преподаватель: $teacherName"
                 } else {
@@ -390,7 +454,10 @@ class MainActivity : AppCompatActivity() {
         }
 
         profileBar.addView(studentChip)
-        profileBar.addView(teacherChip)
+        val allowTeacherSwitch = prefs.getBoolean("role_is_teacher", false) || prefs.getBoolean("is_main_admin", false)
+        if (allowTeacherSwitch) {
+            profileBar.addView(teacherChip)
+        }
 
         val linked = prefs.getBoolean("linked_from_bot", false)
         val linkChip = TextView(this).apply {
